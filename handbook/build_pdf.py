@@ -1,0 +1,357 @@
+"""Build a searchable PDF handbook from the released resource schema and actual template files."""
+import argparse
+import html
+import json
+from pathlib import Path
+import re
+import tempfile
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (BaseDocTemplate, Flowable, Frame, PageTemplate,
+    Paragraph, Spacer, PageBreak, NextPageTemplate, LongTable, TableStyle, KeepTogether)
+from fonts import embed_cjk
+
+ROOT = Path(__file__).resolve().parents[1]
+HERE = Path(__file__).resolve().parent
+W, H = A4
+M = 37
+WIDTH = W - 2*M
+HEIGHT = H - 2*M
+INK = colors.HexColor("#25313e")
+MUTED = colors.HexColor("#566575")
+BLUE = colors.HexColor("#245f87")
+RULE = colors.HexColor("#d6dee4")
+PALE = colors.HexColor("#f2f5f7")
+
+# Ordered rules applied to existing tags; no per-entry catalog to maintain.
+GROUPS = [
+    ("输入与输出", ("输入", "输出")),
+    ("高精度计算", ("大整数",)),
+    ("复数", ("复数",)),
+    ("日期与时刻", ("日期", "时刻")),
+    ("结构体", ("结构体",)),
+    ("字符串", ("字符串",)),
+    ("数组", ("数组",)),
+    ("枚举与二分", ("枚举", "二分")),
+    ("位运算", ("位",)),
+    ("整数", ("整数",)),
+    ("浮点数", ("浮点数",)),
+    ("其他", ("数值", "数学计算", "转换", "构造", "修改", "排序", "查找", "统计", "区间", "判断")),
+]
+QUICK = [
+    ("数据类型与常量", "types", ["integers", "floating", "literals"]),
+    ("格式化输入输出", "io", ["io_objects", "formatted_io", "format_basic", "format_variations"]),
+    ("数学函数", "math", ["math_common", "integer_abs"]),
+    ("字符串操作", "strings", ["strings"]),
+    ("其他常用操作（文件、内存）", "other", ["file_io", "file_modes", "allocation", "memory_ops"]),
+]
+TABLE_TITLES = dict(integers="整数类型", floating="浮点类型", literals="常量与字面量",
+    io_objects="常用对象与标记", formatted_io="格式化输入输出函数",
+    format_basic="基础格式速查", format_variations="常用格式变化",
+    math_common="常用数学函数", integer_abs="整数绝对值", strings="字符串函数",
+    file_io="文件操作", file_modes="文件打开模式", allocation="分配与释放", memory_ops="内存操作")
+SOURCE_NAMES = ("main.c", "exam.h", "assemble.c")
+
+def groups(entries):
+    result = {label: [] for label, _ in GROUPS}
+    for e in entries:
+        group = next((label for label, tags in GROUPS if set(tags) & set(e["tags"])), None)
+        if group is None: raise ValueError("Unclassified entry " + e["id"])
+        result[group].append(e)
+    return [(k, v) for k,v in result.items() if v]
+
+def escape(s):
+    return html.escape(str(s))
+
+def inline(s):
+    # Preserve plain source markup and render the legacy short math notation.
+    s = str(s).replace(r"\pm", "±").replace(r"\times", "×")
+    s = re.sub(r"\^\{([^}]+)\}", r"^\1", s).replace("$", "")
+    parts = re.split(r"(\x60[^\x60]+\x60|\*\*[^*]+\*\*)", s)
+    return "".join(("<font name='Code'>" + escape(p[1:-1]) + "</font>") if p.startswith("\x60") and p.endswith("\x60")
+        else ("<b>" + escape(p[2:-2]) + "</b>") if p.startswith("**") and p.endswith("**")
+        else escape(p) for p in parts).replace("\n", "<br/>")
+
+def style(name, size, leading, **kwargs):
+    return ParagraphStyle(name, fontName="CJK", fontSize=size, leading=leading,
+        textColor=INK, wordWrap="CJK", **kwargs)
+
+class Heading(Paragraph):
+    def __init__(self, title, key, level=0):
+        super().__init__(escape(title), style("heading",15 if level==0 else 11,20 if level==0 else 15,spaceBefore=9,spaceAfter=5,keepWithNext=True))
+        self.key, self.title, self.level = key, title, level
+    def draw(self):
+        self.canv.bookmarkHorizontal(self.key, 0, self.height)
+        super().draw()
+
+def p(s, small=False):
+    return Paragraph(inline(s),style("body",9 if small else 10,13 if small else 15,spaceAfter=5))
+
+def code(s):
+    # Preserve code indentation; each line is an independent flowable.
+    lines = s.splitlines()
+    result = []
+    for line in lines:
+        line = line.expandtabs(4)
+        result.append(Paragraph(escape(line).replace(" ", "&#160;") or "&#160;",
+            ParagraphStyle("code",fontName="Code",fontSize=8,leading=11,textColor=INK,splitLongWords=True,
+                spaceBefore=0,spaceAfter=0)))
+    return [Spacer(1,3), *result, Spacer(1,6)]
+
+class Cover(Flowable):
+    def __init__(self, version):
+        super().__init__()
+        self.width,self.height=WIDTH,HEIGHT-1
+        self.version=version
+    def draw(self):
+        c=self.canv
+        c.setFillColor(MUTED);c.setFont("CJK",12);c.drawCentredString(WIDTH/2,self.height-90,"C EXAM KIT")
+        c.setFillColor(INK);c.setFont("CJK",32);c.drawCentredString(WIDTH/2,self.height-255,"C语言考试手册")
+        c.setStrokeColor(BLUE);c.line(WIDTH/2-32,self.height-280,WIDTH/2+32,self.height-280)
+        c.setFont("CJK",12);c.drawCentredString(WIDTH/2,self.height-315,"语言速查 · 函数参考 · 完整源码")
+        c.setFont("CJK",13);c.drawCentredString(WIDTH/2,self.height-385,"Annouimo")
+        c.setFont("CJK",10);c.drawCentredString(WIDTH/2,self.height-408,"v"+self.version)
+        c.setFillColor(BLUE);c.drawCentredString(WIDTH/2,92,"进入目录")
+        c.linkRect("", "toc",(WIDTH/2-45,86,WIDTH/2+45,108),relative=1,thickness=0)
+        c.setFillColor(MUTED);c.setFont("CJK",9);c.drawCentredString(WIDTH/2,55,"github.com/Routilet/c-exam-kit")
+        c.drawCentredString(WIDTH/2,37,"正文与表格 CC BY 4.0 · 代码 MIT-0")
+
+class Navigation(Flowable):
+    def __init__(self, grouped):
+        super().__init__()
+        self.width,self.height=WIDTH,HEIGHT-1
+        self.grouped=grouped
+    def layout(self, size):
+        # Pack real measured link widths with natural wrapping. A single page is a hard limit.
+        items=[]
+        y=self.height-28
+        def heading(label, big=False):
+            nonlocal y
+            y-=16 if big else 12
+            items.append((0,y,label,None,11 if big else 9,INK))
+            y-=4
+        def links(values):
+            nonlocal y
+            x=0
+            y-=size+4
+            for label,key in values:
+                width=pdfmetrics.stringWidth(label,"CJK",size)
+                if width>WIDTH: raise ValueError("Navigation label too long: "+label)
+                if x and x+width>WIDTH:
+                    x=0;y-=size+4
+                items.append((x,y,label,key,size,BLUE))
+                x+=width+12
+            y-=4
+        heading("前言与使用指南",True)
+        links([("前言","preface"),("准备文件","guide-0"),("编写程序","guide-1"),
+               ("编译与测试","guide-2"),("生成并提交源码","guide-3"),("使用约定","guide-4")])
+        heading("C语言速查",True)
+        for label,key,keys in QUICK:
+            if key=="other": links([(label,"quick-"+key)])
+            else: links([(label,"quick-"+key)]+[(TABLE_TITLES[k],"table-"+k) for k in keys])
+        heading("Exam Kit 函数参考",True)
+        for label, entries in self.grouped:
+            heading(label)
+            links([(e["title"],"entry-"+e["id"]) for e in entries])
+        heading("源码附录",True)
+        links([(name,"source-"+name) for name in SOURCE_NAMES])
+        return items,y
+    def draw(self):
+        c=self.canv;c.bookmarkPage("toc")
+        c.setFont("CJK",21);c.setFillColor(INK);c.drawString(0,self.height-20,"目录")
+        for size in (9,8.5,8,7.5):
+            items,bottom=self.layout(size)
+            if bottom>17:break
+        else:raise ValueError("All navigation entries do not fit on page 2")
+        for x,y,label,key,sz,color in items:
+            c.setFillColor(color);c.setFont("CJK",sz);c.drawString(x,y,label)
+            if key:
+                width=pdfmetrics.stringWidth(label,"CJK",sz)
+                c.linkRect("",key,(x,y-2,x+width,y+sz),relative=1,thickness=0)
+        c.setFont("CJK",8);c.setFillColor(MUTED);c.drawString(0,3,"点击条目跳转 · Ctrl+F 搜索全文 · 各页可返回目录")
+
+class Diagram(Flowable):
+    def __init__(self, kind):
+        super().__init__();self.kind=kind;self.width=WIDTH
+        self.height={"files":75,"folders":89,"example":137,"assemble":96,"flow":72}[kind]
+    def draw(self):
+        c=self.canv
+        def text(x,y,s,sz=9,col=INK):
+            c.setFont("CJK",sz);c.setFillColor(col);c.drawCentredString(x,y,s)
+        def box(x,y,w,h,title,detail=""):
+            c.setStrokeColor(RULE);c.setFillColor(PALE);c.roundRect(x,y,w,h,4,fill=1,stroke=1)
+            text(x+w/2,y+h-14,title,10,BLUE)
+            if detail:text(x+w/2,y+6,detail,8)
+        def arrow(x,y,xx,yy):
+            c.setStrokeColor(MUTED);c.line(x,y,xx,yy)
+            if xx>x:c.line(xx,yy,xx-5,yy+3);c.line(xx,yy,xx-5,yy-3)
+            elif yy<y:c.line(xx,yy,xx-3,yy+5);c.line(xx,yy,xx+3,yy+5)
+        w=(WIDTH-24)/3
+        if self.kind=="files":
+            for i,(name,detail) in enumerate(zip(SOURCE_NAMES,("答题程序","全量函数库","生成提交源码"))):
+                box(i*(w+12),22,w,40,name,detail)
+            text(WIDTH/2,4,"图 1  模板文件夹组成",8,MUTED)
+        elif self.kind=="folders":
+            box(WIDTH/2-75,51,150,32,"ExamTemplate")
+            for i,name in enumerate(("题目 A","题目 B","题目 C")):
+                x=i*(w+12)
+                arrow(WIDTH/2,51,x+w/2,43)
+                box(x,16,w,27,name)
+            text(WIDTH/2,2,"图 2  每题复制一个独立文件夹",8,MUTED)
+        elif self.kind=="example":
+            box(0,50,180,75,"最大公约数与最小公倍数")
+            text(90,88,"gcd(a, b)",10);text(90,72,"返回 unsigned long long",8)
+            arrow(180,83,203,83)
+            c.setStrokeColor(RULE);c.setFillColor(PALE);c.roundRect(203,12,WIDTH-203,113,4,fill=1)
+            c.setFillColor(INK);c.setFont("Code",8)
+            for i,line in enumerate(['#include "exam.h"','int main(void) {','    long long a = read_ll();','    long long b = read_ll();','    printf("%llu\\n", gcd(a,b));','    return 0;','}']):
+                c.drawString(213,108-13*i,line)
+            text(WIDTH/2,1,"图 3  查阅条目并调用函数",8,MUTED)
+        elif self.kind=="assemble":
+            box(0,53,145,34,"main.c","用户源码")
+            box(0,13,145,34,"exam.h","全部函数")
+            arrow(145,70,175,52);arrow(145,30,175,52)
+            box(175,30,155,42,"assemble.c","选择函数与依赖")
+            arrow(330,51,355,51)
+            box(355,30,WIDTH-355,42,"submit.c","独立提交源码")
+            text(WIDTH/2,1,"图 4  组装过程",8,MUTED)
+        else:
+            names=("复制模板","编写与测试","运行组装器","检查并提交")
+            w=(WIDTH-36)/4
+            for i,name in enumerate(names):
+                x=i*(w+12);box(x,24,w,33,name)
+                if i<3:arrow(x+w,40,x+w+12,40)
+            text(WIDTH/2,4,"图 5  完整答题流程",8,MUTED)
+
+class SourcePage(Flowable):
+    def __init__(self, name, lines, size, first):
+        super().__init__();self.width,self.height=WIDTH,HEIGHT-1
+        self.name,self.lines,self.size,self.first=name,lines,size,first
+    def draw(self):
+        c=self.canv
+        if self.first:c.bookmarkPage("source-"+self.name)
+        c.setFont("CJK",10);c.setFillColor(MUTED);c.drawString(0,self.height-12,self.name)
+        c.setFillColor(INK)
+        y=self.height-28
+        for line in self.lines:
+            x=0
+            # Use a CJK glyph for any non-ASCII run, preserving the actual text.
+            for part in re.findall(r"[\x20-\x7e]+|[^\x20-\x7e]+",line):
+                font="Code" if part.isascii() else "CJK"
+                c.setFont(font,self.size);c.drawString(x,y,part)
+                x+=pdfmetrics.stringWidth(part,font,self.size)
+            y-=self.size*1.18
+        if y<0:raise ValueError("Source pagination overflow")
+
+def table(data):
+    rows=[[p(v,True) for v in row] for row in [data["columns"],*data["rows"]]]
+    n=len(rows[0])
+    ratios={2:[.29,.71],3:[.38,.18,.44],4:[.18,.18,.32,.32]}.get(n,[1/n]*n)
+    t=LongTable(rows,colWidths=[WIDTH*x for x in ratios],repeatRows=1,hAlign="LEFT")
+    t.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),PALE),("GRID",(0,0),(-1,-1),.3,RULE),
+        ("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4)]))
+    return t
+
+def render(args):
+    ref=json.loads((args.package/"preset/reference.json").read_text(encoding="utf-8"))
+    data=json.loads((HERE/"references.json").read_text(encoding="utf-8"))
+    preface=(HERE/"preface.md").read_text(encoding="utf-8")
+    guide=(HERE/"guide.md").read_text(encoding="utf-8")
+    sources={name:(args.template/name).read_text(encoding="utf-8") for name in SOURCE_NAMES}
+    grouped=groups(ref["entries"])
+    chars="".join([preface,guide,json.dumps(ref,ensure_ascii=False),json.dumps(data,ensure_ascii=False),
+                   json.dumps(QUICK,ensure_ascii=False),json.dumps(TABLE_TITLES,ensure_ascii=False),
+                   json.dumps(GROUPS,ensure_ascii=False),*sources.values(),
+                   "语言速查函数参考完整源码作者版本目录返回前言与使用指南使用约定进入点击条目跳转搜索全文各页可文本文件内存其他常用操作图模板文件夹组成每题复制一个独立题目程序答题生成提交源码用户全部选择依赖组装过程查阅调用编写测试检查并运行最大公约数最小公倍数返回参数返回值使用条件错误复杂度说明示例类型适用条件注意事项相关函数整数浮点数存储大小与范围为常见实现依平台而定中文空白非零。·±×−"])
+    with tempfile.TemporaryDirectory() as temp:
+        path=Path(temp)/"CJK.ttf"
+        embed_cjk(args.fonts/"NotoSansCJK-Regular.ttc",path,chars,font_number=2)
+        pdfmetrics.registerFont(TTFont("CJK",str(path)))
+        pdfmetrics.registerFont(TTFont("Code",str(args.mono)))
+        pdfmetrics.registerFontFamily("CJK",normal="CJK",bold="CJK",italic="CJK",boldItalic="CJK")
+        args.output.parent.mkdir(parents=True,exist_ok=True)
+        doc=BaseDocTemplate(str(args.output),pagesize=A4,leftMargin=M,rightMargin=M,topMargin=M,bottomMargin=M,
+                            title="C语言考试手册 v"+ref["version"],author="Annouimo")
+        def page(c,d):
+            c.setFillColor(MUTED);c.setFont("CJK",8)
+            c.drawString(M,18,"返回目录")
+            c.linkRect("","toc",(M,14,M+45,28),relative=0,thickness=0)
+            c.drawRightString(W-M,18,str(d.page))
+        def frame():return Frame(M,M,WIDTH,HEIGHT,leftPadding=0,rightPadding=0,topPadding=0,bottomPadding=0)
+        doc.addPageTemplates([PageTemplate(id="front",frames=[frame()]),
+                              PageTemplate(id="body",frames=[frame()],onPage=page)])
+        story=[Cover(ref["version"]),PageBreak(),Navigation(grouped),NextPageTemplate("body"),PageBreak(),
+               Heading("前言","preface"),*[p(x) for x in preface.strip().split("\n\n")],
+               Heading("使用指南","guide")]
+        section=0
+        for part in guide.strip().split("\n\n"):
+            if part.startswith("## "):
+                lines=part.splitlines();story.append(Heading(lines[0][3:],"guide-"+str(section),1));section+=1
+                if len(lines)>1:story.append(p("\n".join(lines[1:])))
+            elif part.startswith("@figure "):story.append(Diagram(part.split()[1]))
+            elif part=="@conventions":
+                notes=re.sub(r"(?ms)^## 开始使用\n.*?(?=^## |\Z)","",ref["notes"]).strip()
+                for chunk in re.split(r"(?m)^## ",notes):
+                    if chunk.strip():
+                        title,_,body=chunk.partition("\n")
+                        story.extend([p("**"+title.strip()+"**"),p(body.strip())])
+            else:story.append(p(part))
+        story.extend([PageBreak(),Heading("C语言速查","quick")])
+        for label,key,keys in QUICK:
+            story.append(Heading(label,"quick-"+key,1))
+            for k in keys:
+                story.extend([Heading(TABLE_TITLES[k],"table-"+k,1),table(data["tables"][k]),Spacer(1,5)])
+            if key=="types":story.append(p("存储大小与范围为常见实现，并非 C99 统一规定；char 的符号和 long double 的表示依平台而定。"))
+            if key=="math":
+                for row in data["indexes"]["math_other"]:story.append(p("**"+row["label"]+"**："+row["text"]))
+        story.extend([PageBreak(),Heading("Exam Kit 函数参考","reference")])
+        for label,entries in grouped:
+            story.append(Heading(label,"group-"+entries[0]["id"]))
+            for e in entries:
+                story.extend([Heading(e["title"],"entry-"+e["id"],1),p(e["summary"]),
+                              *code("\n".join(e["signatures"]))])
+                if e.get("description") and e["description"]!=e["summary"]:story.append(p(e["description"]))
+                for field,name in [("parameters","参数"),("returns","返回值"),("requirements","使用条件"),
+                                   ("errors","错误"),("complexity","复杂度")]:
+                    val=e.get(field)
+                    if not val:continue
+                    if isinstance(val,list):
+                        val="\n".join((x["name"]+"："+x.get("text",x.get("description",""))) if isinstance(x,dict) else str(x) for x in val)
+                    story.append(p("**"+name+"**："+str(val),True))
+                if e.get("variants"):
+                    for variant in e["variants"]:
+                        story.append(p("**示例 · "+variant["label"]+"**",True))
+                        story.extend(code(variant["example"]))
+                        if variant.get("note"):story.append(p(variant["note"],True))
+                else:
+                    story.append(p("**示例**",True));story.extend(code(e["example"]))
+        source_info={}
+        for name,src in sources.items():
+            if "\t" in src:raise ValueError("Source must be expanded before PDF: "+name)
+            lines=src.splitlines()
+            def line_width(line,size):
+                return sum(pdfmetrics.stringWidth(part,"Code" if part.isascii() else "CJK",size)
+                           for part in re.findall(r"[\x20-\x7e]+|[^\x20-\x7e]+",line))
+            size=6.0
+            while size>3.5 and max(line_width(l,size) for l in lines)>WIDTH:size-=.25
+            if max(line_width(l,size) for l in lines)>WIDTH:raise ValueError("Overwide source: "+name)
+            per=int((HEIGHT-35)/(size*1.18))
+            source_info[name]={"size":size,"lines":len(lines),"pages":(len(lines)+per-1)//per}
+            for i in range(0,len(lines),per):
+                story.extend([PageBreak(),SourcePage(name,lines[i:i+per],size,i==0)])
+        doc.build(story)
+        if args.layout_report:args.layout_report.write_text(json.dumps(source_info,indent=2),encoding="utf-8")
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--package",type=Path,default=ROOT/"dist/package")
+    parser.add_argument("--template",type=Path,default=ROOT/"dist/ExamTemplate")
+    parser.add_argument("--output",type=Path,required=True)
+    parser.add_argument("--layout-report",type=Path)
+    parser.add_argument("--fonts",type=Path,default=Path("/usr/share/fonts/opentype/noto"))
+    parser.add_argument("--mono",type=Path,default=Path("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"))
+    render(parser.parse_args())
