@@ -73,7 +73,7 @@ class TemplateTests(unittest.TestCase):
 
 
 def pdf_test(path, report):
-    import fitz
+    import pymupdf as fitz
     info=json.loads(report.read_text(encoding="utf-8"))
     doc=fitz.open(path)
     assert len(doc)>3 and "目录" in doc[1].get_text()
@@ -89,14 +89,19 @@ def pdf_test(path, report):
                 page=doc[page_no]
                 # Exclude the file label and return/page footer. Use layout
                 # coordinates to preserve source lines; ignore blank lines.
-                rect=fitz.Rect(36,63,page.rect.width-36,page.rect.height-37)
-                lines.extend(page.get_text("text",clip=rect,sort=True).splitlines())
+                rect=fitz.Rect(36,56,page.rect.width-36,page.rect.height-36)
+                lines.extend(page.get_text("text",clip=rect,sort=False).splitlines())
             index+=stats["pages"]
             expected=(TEMPLATE/name).read_text(encoding="utf-8").splitlines()
             norm=lambda xs:[x.strip() for x in xs if x.strip()]
-            assert norm(lines)==norm(expected), "PDF source extraction mismatch: "+name
+            if norm(lines)!=norm(expected):
+                import difflib
+                raise AssertionError("PDF source extraction mismatch: "+name+"\n"+"\n".join(list(difflib.unified_diff(norm(expected),norm(lines)))[:30]))
             (folder/name).write_text("\n".join(lines)+"\n",encoding="utf-8")
         compile_c("main.c",folder,"main.exe")
+        compile_c("observe.c",folder,"observe.exe")
+        run([str(folder/"observe.exe")],folder)
+        compile_c("debug.c",folder,"debug.exe")
         compile_c("assemble.c",folder,"assemble.exe")
         run([str(folder/"assemble.exe")],folder)
         compile_c("submit.c",folder,"submit.exe")
