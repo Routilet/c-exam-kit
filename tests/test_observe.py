@@ -85,10 +85,10 @@ int main(void) {
 
     def test_recursive_struct(self):
         err, code, skipped = self.check("""
-typedef struct { int year, month; } Date;
+typedef struct { int year, month; } ObsDate;
 typedef struct {
     int id;
-    Date birthday;
+    ObsDate birthday;
     double scores[3];
     char name[12];
 } Student;
