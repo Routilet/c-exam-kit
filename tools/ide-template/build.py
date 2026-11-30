@@ -88,7 +88,8 @@ def build(package, output):
     assembler = template.replace("/* @GENERATED_METADATA@ */", "\n".join(metadata))
     output.mkdir(parents=True, exist_ok=True)
     files = {"main.c": '#include "exam.h"\n\nint main(void)\n{\n    return 0;\n}\n',
-             "exam.h": "\n".join(head), "assemble.c": assembler}
+             "exam.h": "\n".join(head), "assemble.c": assembler,
+             "observe.c": (HERE / "observe.c").read_text(encoding="utf-8")}
     for name, content in files.items():
         (output / name).write_bytes(content.encode("utf-8"))
     return version
@@ -96,7 +97,7 @@ def build(package, output):
 
 def archive(folder, destination):
     with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as z:
-        for name in ("main.c", "exam.h", "assemble.c"):
+        for name in ("main.c", "exam.h", "assemble.c", "observe.c"):
             z.write(folder / name, "ExamTemplate/" + name)
 
 
