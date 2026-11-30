@@ -1,0 +1,132 @@
+name: Build IDE template and exam handbook
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths: ['package.json']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish GitHub Release assets for the declared version
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: exam-handbook-${ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install document build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk fonts-dejavu-core
+          python -m pip install 'reportlab>=4.2,<5' 'fonttools>=4.50,<5' 'PyMuPDF>=1.24,<2'
+      - name: Generate resources and template
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          node scripts/build.mjs
+          mkdir -p dist/handbook
+          python tools/ide-template/build.py --zip "dist/handbook/c-exam-template-v$version.zip"
+      - name: Build PDF
+        env:
+          VERSION: ${ steps.version.outputs.version }}
+        run: |
+          python handbook/build_pdf.py --output "dist/handbook/c-exam-handbook-v$VERSION.pdf" --layout-report dist/handbook/layout.json
+      - name: Test generated files and PDF text extraction
+        env:
+          VERSION: ${ steps.version.outputs.version }}
+        run: |
+          python tests/test_ide_template.py --pdf "dist/handbook/c-exam-handbook-v$VERSION.pdf" --layout-report dist/handbook/layout.json
+          python tests/test_lightweight_io.py
+          python tests/test_lightweight_algorithms.py
+      - name: Render representative pages for visual review
+        if: always()
+        run: |
+          python - <<'PY'
+          import fitz
+          from pathlib import Path
+          for file in Path("dist/handbook").glob("*.pdf"):
+              doc=fitz.open(file)
+              for i in sorted({0,1,2,3,len(doc)-1}):
+                  if i<len(doc):
+                      doc[i].get_pixmap(matrix=fitz.Matrix(1.5,1.5)).save(file.parent/f"page-{i+1}.png")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exam-handbook-review
+          path: dist/handbook/
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exam-handbook-release
+          path: |
+            dist/handbook/*.pdf
+            dist/handbook/*.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: exam-handbook-release
+          path: release
+      - name: Publish assets without overwriting existing releases
+        env:
+          GH_TOKEN: ${ github.token }}
+          VERSION: ${ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          if git rev-parse --verify "refs/tags/$tag" >/dev/null 2>&1; then
+            test "$(git rev-list -n1 "$tag")" = "$GITHUB_SHA"
+          fi
+          pdf="release/c-exam-handbook-$tag.pdf"
+          zip="release/c-exam-template-$tag.zip"
+          test -s "$pdf" && test -s "$zip"
+          if gh release view "$tag" --json assets > existing.json; then
+            for file in "$pdf" "$zip"; do
+              if jq -e --arg name "$(basename "$file")" '.assets[] | select(.name==$name)' existing.json >/dev/null; then
+                echo "Already published: $(basename "$file")"
+              else
+                gh release upload "$tag" "$file"
+              fi
+            done
+          else
+            args=()
+            [[ "$VERSION" != *-* ]] || args+=(--prerelease)
+            gh release create "$tag" "$pdf" "$zip" --target "$GITHUB_SHA" \
+              --title "C Exam Kit $tag" --generate-notes "${args[@]}"
+          fi
