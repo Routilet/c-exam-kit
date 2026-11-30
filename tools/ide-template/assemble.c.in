@@ -1,0 +1,289 @@
+/* C Exam Kit IDE assembler (C99). Generated component metadata is inserted below. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+/* @QUESTION_PATHS@ */
+
+typedef struct {
+    const char *id;
+    const char *symbols;  /* Space-separated public identifiers. */
+    const char *requires; /* Space-separated component IDs. */
+} Component;
+
+/* @GENERATED_METADATA@ */
+
+#define COUNT (sizeof components / sizeof components[0])
+#define LIMIT (16UL * 1024 * 1024)
+static unsigned char selected[COUNT];
+static char *starts[COUNT], *ends[COUNT];
+
+static void fail(const char *message)
+{
+    fprintf(stderr, "Assembly failed: %s\n", message);
+    exit(EXIT_FAILURE);
+}
+
+static char *read_file(const char *name)
+{
+    FILE *f = fopen(name, "rb");
+    char *s;
+    long n;
+    size_t i, j;
+    if (!f) fail(name);
+    if (fseek(f, 0, SEEK_END) || (n = ftell(f)) < 0 ||
+        (unsigned long)n > LIMIT || fseek(f, 0, SEEK_SET))
+        fail("invalid file size");
+    s = malloc((size_t)n + 1);
+    if (!s) fail("out of memory");
+    if (fread(s, 1, (size_t)n, f) != (size_t)n || fclose(f))
+        fail("cannot read file");
+    if (memchr(s, 0, (size_t)n)) fail("NUL byte in source");
+    /* Normalize CRLF, and tolerate a UTF-8 BOM added by an editor. */
+    i = (n >= 3 && (unsigned char)s[0] == 0xef &&
+         (unsigned char)s[1] == 0xbb && (unsigned char)s[2] == 0xbf) ? 3 : 0;
+    for (j = 0; i < (size_t)n; ++i) {
+        if (s[i] == '\r' && i + 1 < (size_t)n && s[i + 1] == '\n') continue;
+        s[j++] = s[i];
+    }
+    s[j] = 0;
+    return s;
+}
+
+static int ident_start(unsigned char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+static int ident_char(unsigned char c)
+{
+    return ident_start(c) || (c >= '0' && c <= '9');
+}
+static int horizontal(char c)
+{
+    return c == ' ' || c == '\t' || c == '\v' || c == '\f' || c == '\r';
+}
+
+/* Preserve line boundaries and token separation. Quoted literals are masked
+ * only in the identifier scan, not in the output. */
+static char *mask(const char *s, int literals)
+{
+    size_t i = 0, j, n = strlen(s);
+    char *out = malloc(n + 1);
+    if (!out) fail("out of memory");
+    memcpy(out, s, n + 1);
+    while (i < n) {
+        if (s[i] == '/' && s[i + 1] == '/') {
+            j = i;
+            while (i < n && s[i] != '\n') ++i;
+            memset(out + j, ' ', i - j);
+        } else if (s[i] == '/' && s[i + 1] == '*') {
+            j = i;
+            i += 2;
+            while (i < n && !(s[i] == '*' && s[i + 1] == '/')) ++i;
+            if (i == n) fail("unterminated block comment");
+            i += 2;
+            for (; j < i; ++j)
+                if (out[j] != '\n' && out[j] != '\r') out[j] = ' ';
+        } else if (s[i] == '"' || s[i] == '\'') {
+            char quote = s[i];
+            int closed = 0;
+            j = i++;
+            while (i < n) {
+                if (s[i] == '\n' || s[i] == '\r') break;
+                if (s[i++] == quote) { closed = 1; break; }
+                if (s[i - 1] == '\\' && i < n) ++i;
+            }
+            if (!closed) fail("unterminated literal");
+            if (literals) memset(out + j, ' ', i - j);
+        } else ++i;
+    }
+    return out;
+}
+
+static int word_in(const char *list, const char *word, size_t n)
+{
+    while (*list) {
+        const char *end = strchr(list, ' ');
+        size_t len = end ? (size_t)(end - list) : strlen(list);
+        if (len == n && !memcmp(list, word, n)) return 1;
+        if (!end) break;
+        list = end + 1;
+    }
+    return 0;
+}
+static void choose(size_t i)
+{
+    size_t j;
+    if (selected[i]) return;
+    selected[i] = 1;
+    /* The Python build has already validated and topologically sorted the graph. */
+    for (j = 0; j < i; ++j)
+        if (word_in(components[i].requires, components[j].id,
+                    strlen(components[j].id))) choose(j);
+}
+static char *next_line(char *p)
+{
+    char *end = strchr(p, '\n');
+    return end ? end + 1 : p + strlen(p);
+}
+static int line_is(const char *p, const char *expected)
+{
+    size_t len = strlen(expected);
+    return !strncmp(p, expected, len) && (p[len] == '\n' || p[len] == 0);
+}
+
+/* A strict generated marker format; no fragile byte offsets or line numbers. */
+static void index_header(char *h)
+{
+    char marker[256], *p = h;
+    size_t i;
+    if (!line_is(p, kit_marker)) fail("exam.h version mismatch");
+    for (i = 0; i < COUNT; ++i) {
+        snprintf(marker, sizeof marker, "/* EXAM_BEGIN %s */", components[i].id);
+        while (*p && !line_is(p, marker)) {
+            if (!strncmp(p, "/* EXAM_BEGIN ", 14) || !strncmp(p, "/* EXAM_END ", 12))
+                fail("exam.h component order mismatch");
+            p = next_line(p);
+        }
+        if (!*p) fail("missing component in exam.h");
+        starts[i] = p = next_line(p);
+        snprintf(marker, sizeof marker, "/* EXAM_END %s */", components[i].id);
+        while (*p && !line_is(p, marker)) {
+            if (!strncmp(p, "/* EXAM_BEGIN ", 14) || !strncmp(p, "/* EXAM_END ", 12))
+                fail("exam.h component boundary mismatch");
+            p = next_line(p);
+        }
+        if (!*p) fail("missing component end in exam.h");
+        ends[i] = p;
+        p = next_line(p);
+    }
+    while (*p) {
+        if (!strncmp(p, "/* EXAM_BEGIN ", 14) || !strncmp(p, "/* EXAM_END ", 12))
+            fail("unexpected component in exam.h");
+        p = next_line(p);
+    }
+}
+
+/* Match only literal includes. Like Companion's restricted Kit mode,
+ * other preprocessor directives in the user's file are not supported. */
+static int include_kind(char *line, char *end)
+{
+    char *p = line, *start;
+    while (p < end && horizontal(*p)) ++p;
+    if (p == end || *p != '#') return 0;
+    ++p;
+    while (p < end && horizontal(*p)) ++p;
+    if (end - p < 7 || strncmp(p, "include", 7) ||
+        (p + 7 < end && ident_char((unsigned char)p[7])))
+        fail("only #include directives are supported in main.c");
+    p += 7;
+    while (p < end && horizontal(*p)) ++p;
+    if (p == end) fail("missing include name");
+    if (*p == '"') {
+        ++p; start = p;
+        while (p < end && *p != '"') ++p;
+        if (p == end || p - start != 10 || memcmp(start, "kit/exam.h", 10))
+            fail("only exam.h is supported as a local include");
+        ++p;
+        while (p < end && horizontal(*p)) ++p;
+        if (p != end) fail("invalid include");
+        return 2;
+    }
+    if (*p != '<') fail("unsupported include");
+    start = ++p;
+    while (p < end && *p != '>') {
+        unsigned char c = (unsigned char)*p++;
+        if (!ident_char(c) && c != '.' && c != '/' && c != '+' && c != '-')
+            fail("invalid system include");
+    }
+    if (p == end || p == start || *start == '/') fail("invalid system include");
+    for (char *q = start; q + 1 < p; ++q)
+        if (q[0] == '.' && q[1] == '.') fail("invalid system include path");
+    ++p;
+    while (p < end && horizontal(*p)) ++p;
+    if (p != end) fail("invalid include");
+    return 1;
+}
+static void write_bytes(FILE *f, const char *s, size_t n)
+{
+    if (fwrite(s, 1, n, f) != n) {
+        fclose(f); remove("output/submit.tmp"); fail("cannot write output");
+    }
+}
+
+int main(int argc, char **argv)
+{
+    char *source, *header, *clean, *tokens, *p, *end;
+    char *include_start = NULL, *include_end = NULL;
+    FILE *out, *old;
+    size_t i;
+    if (!question_folder(argc > 0 ? argv[0] : NULL, __FILE__, "kit/assemble.c")) {
+        fprintf(stderr, "Cannot find main.c. Keep main.c at the question root and the three tools in kit/, then compile and run again.\n");
+        return EXIT_FAILURE;
+    }
+    if (!question_output()) fail("cannot create output directory");
+    /* A failed new attempt must not leave an old successful-looking result. */
+    old = fopen("output/submit.c", "rb");
+    if (old) {
+        fclose(old);
+        if (remove("output/submit.c")) fail("cannot remove previous submit.c");
+    }
+    source = read_file("main.c");
+    header = read_file("kit/exam.h");
+    if (strstr(source, "\\\n") || strstr(source, "?" "?/"))
+        fail("line splices are not supported");
+    clean = mask(source, 0);
+    tokens = mask(source, 1);
+    if (strstr(tokens, "%:") || strstr(tokens, "?" "?="))
+        fail("alternative preprocessor directives are not supported");
+    index_header(header);
+    for (p = clean; *p; p = next_line(p)) {
+        int kind;
+        end = strchr(p, '\n');
+        if (!end) end = p + strlen(p);
+        kind = include_kind(p, end);
+        if (kind) {
+            memset(tokens + (p - clean), ' ', (size_t)(end - p));
+            if (kind == 2) {
+                if (include_start) fail("duplicate exam.h include");
+                include_start = p;
+                include_end = next_line(p);
+            }
+        }
+    }
+    if (!include_start) fail("missing #include \"kit/exam.h\"");
+    for (p = tokens; *p;) {
+        if (ident_start((unsigned char)*p)) {
+            end = p + 1;
+            while (ident_char((unsigned char)*end)) ++end;
+            for (i = 0; i < COUNT; ++i)
+                if (word_in(components[i].symbols, p, (size_t)(end - p)))
+                    choose(i);
+            p = end;
+        } else ++p;
+    }
+    out = fopen("output/submit.tmp", "wb");
+    if (!out) fail("cannot open submit.tmp");
+    write_bytes(out, clean, (size_t)(include_start - clean));
+    write_bytes(out, system_headers, strlen(system_headers));
+    for (i = 0; i < COUNT; ++i) if (selected[i]) {
+        size_t n = (size_t)(ends[i] - starts[i]);
+        char saved = *ends[i], *code;
+        *ends[i] = 0;
+        code = mask(starts[i], 0);
+        *ends[i] = saved;
+        write_bytes(out, "\n", 1);
+        write_bytes(out, code, n);
+        free(code);
+    }
+    write_bytes(out, "\n", 1);
+    write_bytes(out, include_end, strlen(include_end));
+    if (fclose(out)) { remove("output/submit.tmp"); fail("cannot finish output"); }
+    if (rename("output/submit.tmp", "output/submit.c")) {
+        remove("output/submit.tmp"); fail("cannot create submit.c");
+    }
+    free(tokens); free(clean); free(header); free(source);
+    puts("Assembly succeeded: output/submit.c");
+    return EXIT_SUCCESS;
+}

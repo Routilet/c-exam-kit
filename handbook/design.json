@@ -1,0 +1,18 @@
+{
+  "headingColors": {
+    "chapter": "#203e62",
+    "category": "#167568",
+    "entry": "#3269a0"
+  },
+  "codeColors": {
+    "text": "#25313e",
+    "type": "#12616d",
+    "keyword": "#704098",
+    "function": "#18589a",
+    "string": "#9a381f",
+    "number": "#755211",
+    "comment": "#536b50",
+    "constant": "#704098",
+    "operator": "#475569"
+  }
+}
