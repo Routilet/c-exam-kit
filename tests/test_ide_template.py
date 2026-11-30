@@ -1,0 +1,112 @@
+"""Regression checks for the generated C99 template and its PDF source appendix."""
+import argparse
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT=Path(__file__).resolve().parents[1]
+TEMPLATE=ROOT/"dist/ExamTemplate"
+CC=shutil.which("gcc") or shutil.which("cc")
+
+
+def run(args, cwd, **kwargs):
+    return subprocess.run(args,cwd=cwd,check=True,capture_output=True,text=True,**kwargs)
+
+
+def compile_c(name, cwd, out):
+    run([CC,"-std=c99","-Wall","-Wextra","-pedantic",name,"-o",out,"-lm"],cwd)
+
+
+class TemplateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.folder=Path(self.temp.name)
+        for name in ("main.c","exam.h","assemble.c"):
+            shutil.copyfile(TEMPLATE/name,self.folder/name)
+        compile_c("assemble.c",self.folder,"assemble.exe")
+
+    def check(self,source, expected, stdin=""):
+        (self.folder/"main.c").write_text(source,encoding="utf-8")
+        compile_c("main.c",self.folder,"main.exe")
+        run([str(self.folder/"assemble.exe")],self.folder)
+        result=(self.folder/"submit.c").read_text(encoding="utf-8")
+        self.assertNotIn('#include "exam.h"',result)
+        compile_c("submit.c",self.folder,"submit.exe")
+        for name in ("main.exe","submit.exe"):
+            self.assertEqual(run([str(self.folder/name)],self.folder,input=stdin).stdout,expected)
+        return result
+
+    def test_empty(self):
+        result=self.check('#include "exam.h"\nint main(void){return 0;}\n',"")
+        self.assertNotIn("gcd(",result)
+
+    def test_dependency(self):
+        result=self.check('#include "exam.h"\nint main(void){printf("%llu\\n",gcd(read_ll(),18));return 0;}\n',"6\n","12\n")
+        self.assertIn("exam_abs_ull",result)
+        self.assertNotIn("static inline unsigned long long lcm",result)
+        self.assertEqual(result.count("static inline unsigned long long gcd("),1)
+
+    def test_comments_literals(self):
+        result=self.check('#include "exam.h"\n/* gcd */\nint main(void){printf("gcd\\n");return 0;}\n',"gcd\n")
+        self.assertNotIn("static inline unsigned long long gcd(",result)
+
+    def test_record(self):
+        self.check('#include "exam.h"\nstruct Record { int id; };\nstatic int cmp(const Record *a,const Record *b){return (a->id>b->id)-(a->id<b->id);}\nint main(void){Record a[]={{2},{1}};sort_records(a,2,cmp);printf("%d\\n",a[0].id);return 0;}\n',"1\n")
+
+    def test_bad_input_removes_stale_output(self):
+        (self.folder/"submit.c").write_text("stale",encoding="utf-8")
+        (self.folder/"main.c").write_text('#include "wrong.h"\n',encoding="utf-8")
+        r=subprocess.run([str(self.folder/"assemble.exe")],cwd=self.folder,capture_output=True)
+        self.assertNotEqual(r.returncode,0)
+        self.assertFalse((self.folder/"submit.c").exists())
+
+    def test_version_mismatch(self):
+        header=self.folder/"exam.h"
+        header.write_text(header.read_text(encoding="utf-8").replace("C Exam Kit","Wrong Kit",1),encoding="utf-8")
+        r=subprocess.run([str(self.folder/"assemble.exe")],cwd=self.folder,capture_output=True)
+        self.assertNotEqual(r.returncode,0)
+
+
+def pdf_test(path, report):
+    import fitz
+    info=json.loads(report.read_text(encoding="utf-8"))
+    doc=fitz.open(path)
+    assert len(doc)>3 and "目录" in doc[1].get_text()
+    links=doc[1].get_links()
+    assert len(links)>30 and all(l["kind"]==fitz.LINK_GOTO and l["page"]>=2 for l in links), links[:2]
+    total=sum(v["pages"] for v in info.values())
+    index=len(doc)-total
+    with tempfile.TemporaryDirectory() as tmp:
+        folder=Path(tmp)
+        for name, stats in info.items():
+            lines=[]
+            for page_no in range(index,index+stats["pages"]):
+                page=doc[page_no]
+                # Exclude the file label and return/page footer. Use layout
+                # coordinates to preserve source lines; ignore blank lines.
+                rect=fitz.Rect(36,63,page.rect.width-36,page.rect.height-37)
+                lines.extend(page.get_text("text",clip=rect,sort=True).splitlines())
+            index+=stats["pages"]
+            expected=(TEMPLATE/name).read_text(encoding="utf-8").splitlines()
+            norm=lambda xs:[x.strip() for x in xs if x.strip()]
+            assert norm(lines)==norm(expected), "PDF source extraction mismatch: "+name
+            (folder/name).write_text("\n".join(lines)+"\n",encoding="utf-8")
+        compile_c("main.c",folder,"main.exe")
+        compile_c("assemble.c",folder,"assemble.exe")
+        run([str(folder/"assemble.exe")],folder)
+        compile_c("submit.c",folder,"submit.exe")
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--pdf",type=Path)
+    parser.add_argument("--layout-report",type=Path)
+    args=parser.parse_args()
+    result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(TemplateTests))
+    if not result.wasSuccessful():raise SystemExit(1)
+    if args.pdf:pdf_test(args.pdf,args.layout_report)
