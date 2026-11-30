@@ -183,7 +183,7 @@ int main(void) {
             run(str(folder/"observe.exe"))
             debug=(folder/"debug.c").read_text(encoding="utf-8")
             run(cc,"-std=c99","debug.c","-o","debug.exe","-lm")
-            return debug.split('#line 1 "main.c"\\n',1)[-1],run(str(folder/"debug.exe")).stderr
+            return debug.split('#line 1 "main.c"\n',1)[-1],run(str(folder/"debug.exe")).stderr
         debug,output=generate(source)
         _,extra=generate(advanced)
         return source,debug,output,extra
