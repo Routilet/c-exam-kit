@@ -71,7 +71,7 @@ jobs:
           from pathlib import Path
           for file in Path("dist/handbook").glob("*.pdf"):
               doc=fitz.open(file)
-              for i in sorted({0,1,2,3,len(doc)-1}):
+              for i in sorted(set(range(min(12,len(doc)))) | {len(doc)-1}):
                   if i<len(doc):
                       doc[i].get_pixmap(matrix=fitz.Matrix(1.5,1.5)).save(file.parent/f"page-{i+1}.png")
           PY

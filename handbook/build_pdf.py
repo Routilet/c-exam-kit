@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import re
 import tempfile
+import shutil
+import subprocess
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -35,12 +37,12 @@ PALE = colors.HexColor("#f2f5f7")
 
 # Ordered rules applied to existing tags; no per-entry catalog to maintain.
 GROUPS = [
-    ("输入与输出", ("输入", "输出")),
     ("高精度计算", ("大整数",)),
     ("复数", ("复数",)),
     ("日期与时刻", ("日期", "时刻")),
     ("结构体", ("结构体",)),
     ("字符串", ("字符串",)),
+    ("输入与输出", ("输入", "输出")),
     ("数组", ("数组",)),
     ("枚举与二分", ("枚举", "二分")),
     ("位运算", ("位",)),
@@ -89,40 +91,102 @@ def groups(entries):
 def escape(s):
     return html.escape(str(s))
 
+def code_markup(s, preserve_spaces=False):
+    """Use the embedded CJK font for every glyph not covered by the mono face."""
+    mono = pdfmetrics.getFont("Code").face.charToGlyph
+    parts = []
+    for run in re.findall(r"[\x20-\x7e]+|[^\x20-\x7e]+", s):
+        font = "Code" if all(ord(ch) in mono for ch in run) else "CJK"
+        value = escape(run)
+        if preserve_spaces:
+            value = value.replace(" ", "&#160;")
+        parts.append("<font name='%s'>%s</font>" % (font, value))
+    return "".join(parts)
+
 def inline(s):
     # Preserve plain source markup and render the legacy short math notation.
     s = str(s).replace(r"\pm", "±").replace(r"\times", "×")
     s = re.sub(r"\^\{([^}]+)\}", r"^\1", s).replace("$", "")
     parts = re.split(r"(\x60[^\x60]+\x60|\*\*[^*]+\*\*)", s)
-    return "".join(("<font name='Code'>" + escape(p[1:-1]) + "</font>") if p.startswith("\x60") and p.endswith("\x60")
+    return "".join(code_markup(p[1:-1]) if p.startswith("\x60") and p.endswith("\x60")
         else ("<b>" + escape(p[2:-2]) + "</b>") if p.startswith("**") and p.endswith("**")
         else escape(p) for p in parts).replace("\n", "<br/>")
 
 def style(name, size, leading, **kwargs):
-    return ParagraphStyle(name, fontName="CJK", fontSize=size, leading=leading,
-        textColor=INK, wordWrap="CJK", **kwargs)
+    return ParagraphStyle(name, fontName=kwargs.pop("fontName","CJK"), fontSize=size, leading=leading,
+        textColor=kwargs.pop("textColor",INK), wordWrap=kwargs.pop("wordWrap","CJK"), **kwargs)
 
 class Heading(Paragraph):
     def __init__(self, title, key, level=0):
-        super().__init__(escape(title), style("heading",15 if level==0 else 11,20 if level==0 else 15,spaceBefore=9,spaceAfter=5,keepWithNext=True))
+        super().__init__(escape(title), style("heading",15 if level==0 else 11,19 if level==0 else 15,fontName="CJKBold",textColor=BLUE,spaceBefore=9,spaceAfter=5,keepWithNext=True))
         self.key, self.title, self.level = key, title, level
     def draw(self):
         self.canv.bookmarkHorizontal(self.key, 0, self.height)
+        if self.key.startswith("entry-"):
+            self.canv.setStrokeColor(RULE);self.canv.line(0,self.height+3,self.width,self.height+3)
         super().draw()
 
 def p(s, small=False):
-    return Paragraph(inline(s),style("body",9 if small else 10,13 if small else 15,spaceAfter=5))
+    return Paragraph(inline(s),style("body",8.5 if small else 9.5,12 if small else 14,spaceAfter=4))
 
 def code(s):
-    # Preserve code indentation; each line is an independent flowable.
-    lines = s.splitlines()
-    result = []
-    for line in lines:
-        line = line.expandtabs(4)
-        result.append(Paragraph(escape(line).replace(" ", "&#160;") or "&#160;",
-            ParagraphStyle("code",fontName="Code",fontSize=8,leading=11,textColor=INK,splitLongWords=True,
-                spaceBefore=0,spaceAfter=0)))
-    return [Spacer(1,3), *result, Spacer(1,6)]
+    # One compact searchable code block per 12 lines; no orphaned short examples.
+    lines=s.expandtabs(4).splitlines()
+    result=[]
+    for i in range(0,len(lines),12):
+        markup="<br/>".join(code_markup(line,True) or "&#160;" for line in lines[i:i+12])
+        result.append(Paragraph(markup,ParagraphStyle("code",fontName="Code",fontSize=8,
+            leading=10.7,textColor=INK,backColor=PALE,borderPadding=4,leftIndent=4,
+            rightIndent=4,spaceBefore=3,spaceAfter=4,splitLongWords=True,
+            allowWidows=0,allowOrphans=0)))
+    return result
+
+def example_block(label, text, note=None):
+    heading=p(label,True);heading.keepWithNext=True
+    blocks=code(text)
+    if not blocks: return [p(label,True)]
+    result=[KeepTogether([heading,blocks[0]]),*blocks[1:]]
+    if note:result.append(p(note,True))
+    return result
+
+def observe_demo(template):
+    """Generate examples using the very observer shipped in this build."""
+    cc=shutil.which("gcc") or shutil.which("cc")
+    if not cc:raise RuntimeError("C compiler required for handbook examples")
+    source='''#include "exam.h"
+int main(void) {
+    int a[100] = {2, 5, 3}; // @obs
+    int sum = 0; // @obs
+    for (int i=0; i<3; ++i) {
+        sum += a[i];
+        a[i] = sum;
+    }
+    return 0;
+}
+'''
+    advanced='''#include "exam.h"
+typedef struct { int id; int scores[3]; } DemoStudent;
+int main(void) {
+    int mat[2][3]={{1,2,3},{4,5,6}}; // @obs
+    DemoStudent s={1001,{90,95,88}}; // @obs
+    return 0;
+}
+'''
+    with tempfile.TemporaryDirectory() as tmp:
+        folder=Path(tmp)
+        for name in ("exam.h","observe.c"):shutil.copyfile(template/name,folder/name)
+        def run(*args):
+            return subprocess.run(args,cwd=folder,check=True,capture_output=True,text=True)
+        run(cc,"-std=c99","observe.c","-o","observe.exe","-lm")
+        def generate(src):
+            (folder/"main.c").write_text(src,encoding="utf-8")
+            run(str(folder/"observe.exe"))
+            debug=(folder/"debug.c").read_text(encoding="utf-8")
+            run(cc,"-std=c99","debug.c","-o","debug.exe","-lm")
+            return debug.split('#line 1 "main.c"\\n',1)[-1],run(str(folder/"debug.exe")).stderr
+        debug,output=generate(source)
+        _,extra=generate(advanced)
+        return source,debug,output,extra
 
 class Cover(Flowable):
     def __init__(self, version):
@@ -153,8 +217,8 @@ class Navigation(Flowable):
         y=self.height-28
         def heading(label, big=False):
             nonlocal y
-            y-=16 if big else 12
-            items.append((0,y,label,None,11 if big else 9,INK))
+            y-=17 if big else 12
+            items.append((0,y,label,None,12 if big else 9,INK))
             y-=4
         def links(values):
             nonlocal y
@@ -165,15 +229,16 @@ class Navigation(Flowable):
                 if width>WIDTH: raise ValueError("Navigation label too long: "+label)
                 if x and x+width>WIDTH:
                     x=0;y-=size+4
+                if x:items.append((x-8,y,"·",None,size,MUTED))
                 items.append((x,y,label,key,size,BLUE))
-                x+=width+12
+                x+=width+14
             y-=4
         heading("前言与使用指南",True)
         links([("前言","preface"),*GUIDE_HEADINGS.items()])
         heading("C语言速查",True)
         for label,key,keys in QUICK:
             if key=="other": links([(label,"quick-"+key)])
-            else: links([(label,"quick-"+key)]+[(TABLE_TITLES[k],"table-"+k) for k in keys])
+            else: links([(label+"：","quick-"+key)]+[(TABLE_TITLES[k],"table-"+k) for k in keys])
         heading("Exam Kit 函数参考",True)
         for label, entries in self.grouped:
             heading(label)
@@ -189,7 +254,7 @@ class Navigation(Flowable):
             if bottom>17:break
         else:raise ValueError("All navigation entries do not fit on page 2")
         for x,y,label,key,sz,color in items:
-            c.setFillColor(color);c.setFont("CJK",sz);c.drawString(x,y,label)
+            c.setFillColor(color);c.setFont("CJKBold" if key is None and label!="·" else "CJK",sz);c.drawString(x,y,label)
             if key:
                 width=pdfmetrics.stringWidth(label,"CJK",sz)
                 c.linkRect("",key,(x,y-2,x+width,y+sz),relative=1,thickness=0)
@@ -198,7 +263,7 @@ class Navigation(Flowable):
 class Diagram(Flowable):
     def __init__(self, kind):
         super().__init__();self.kind=kind;self.width=WIDTH
-        self.height={"files":75,"folders":89,"example":137,"assemble":96,"observe":222,"flow":104}[kind]
+        self.height={"files":68,"folders":80,"example":137,"assemble":92,"flow":98}[kind]
     def draw(self):
         c=self.canv
         def text(x,y,s,sz=9,col=INK):
@@ -218,10 +283,10 @@ class Diagram(Flowable):
                 box(i*(w+12),22,w,40,name,detail)
             text(WIDTH/2,4,"图 1  模板文件夹组成",8,MUTED)
         elif self.kind=="folders":
-            box(WIDTH/2-75,51,150,32,"ExamTemplate")
+            box(WIDTH/2-75,45,150,32,"ExamTemplate")
             for i,name in enumerate(("题目 A","题目 B","题目 C")):
                 x=i*(w+12)
-                arrow(WIDTH/2,51,x+w/2,43)
+                arrow(WIDTH/2,45,x+w/2,43)
                 box(x,16,w,27,name)
             text(WIDTH/2,2,"图 2  每题复制一个独立文件夹",8,MUTED)
         elif self.kind=="example":
@@ -233,35 +298,6 @@ class Diagram(Flowable):
             for i,line in enumerate(['#include "exam.h"','int main(void) {','    long long a = read_ll();','    long long b = read_ll();','    printf("%llu\\n", gcd(a,b));','    return 0;','}']):
                 c.drawString(213,108-13*i,line)
             text(WIDTH/2,1,"图 3  查阅条目并调用函数",8,MUTED)
-        elif self.kind=="observe":
-            # Show actual source, generated inline markers and stderr together.
-            c.setFillColor(PALE);c.setStrokeColor(RULE)
-            c.roundRect(0,104,WIDTH,112,4,fill=1,stroke=1)
-            c.setFont("CJK",10);c.setFillColor(BLUE);c.drawString(10,202,"main.c")
-            c.setFont("Code",9)
-            lines=['int a[100] = {2, 5, 3}; // @obs','int sum = 0;           // @obs',
-                   'for (int i=0; i<3; ++i) {','    sum += a[i];','    a[i] = sum;','}']
-            for i,line in enumerate(lines):
-                if "// @obs" in line:
-                    a,b=line.split("// @obs")
-                    c.setFillColor(INK);c.drawString(10,188-13*i,a)
-                    c.setFillColor(BLUE);c.drawString(10+pdfmetrics.stringWidth(a,"Code",9),188-13*i,"// @obs")
-                else:
-                    c.setFillColor(INK);c.drawString(10,188-13*i,line)
-            arrow(WIDTH/2,104,WIDTH/2,89)
-            text(WIDTH/2+65,93,"运行 observe.c",8,BLUE)
-            c.setFillColor(PALE);c.setStrokeColor(RULE)
-            c.roundRect(0,15,WIDTH,73,4,fill=1,stroke=1)
-            c.setFont("Code",8);c.setFillColor(INK)
-            c.drawString(10,75,"debug.c")
-            c.drawString(10,62,"sum += a[i]; /* OBS */ EXAM_OBS_1(4, sum);")
-            c.setStrokeColor(RULE);c.line(10,54,WIDTH-10,54)
-            c.setFont("CJK",8);c.setFillColor(MUTED);c.drawString(10,42,"运行 debug.c：")
-            c.setFont("Code",8);c.setFillColor(INK)
-            c.drawString(100,42,"[L4] sum = 2")
-            c.drawString(100,29,"[L4] sum = 7")
-            c.drawString(280,29,"[L4] sum = 10")
-            text(WIDTH/2,2,"图 4  添加观察标记、生成并运行调试程序（局部示意）",8,MUTED)
         elif self.kind=="assemble":
             box(0,53,145,34,"main.c","用户源码")
             box(0,13,145,34,"exam.h","全部函数")
@@ -302,14 +338,45 @@ class SourcePage(Flowable):
             y-=self.size*SOURCE_LEADING
         if y < -self.size*SOURCE_LEADING:raise ValueError("Source pagination overflow")
 
-def table(data):
-    rows=[[p(v,True) for v in row] for row in [data["columns"],*data["rows"]]]
+# Restore the historical table ratios and tune the long-signature tables.
+TABLE_RATIOS={
+    "integers":[.19,.13,.37,.31],"floating":[.19,.15,.43,.23],
+    "formatted_io":[.48,.13,.39],"file_io":[.47,.13,.40],
+    "math_common":[.41,.16,.43],"strings":[.48,.13,.39],
+    "memory_ops":[.46,.13,.41],"allocation":[.43,.15,.42],
+    "integer_abs":[.42,.23,.35],"literals":[.20,.35,.45],
+    "format_basic":[.15,.10,.17,.15,.13,.14,.16],
+    "format_variations":[.15,.24,.27,.34],
+}
+def table(data,key=None):
+    rows=[]
+    for i,row in enumerate([data["columns"],*data["rows"]]):
+        cells=[]
+        for v in row:
+            markup=inline(v)
+            # Code-only cells wrap at spaces rather than arbitrary characters.
+            code_only=bool(re.fullmatch(r"\x60[^\x60]+\x60",v))
+            cells.append(Paragraph(markup,style("cell",8,11,fontName="CJKBold" if i==0 else "CJK",
+                wordWrap=None if code_only else "CJK",spaceAfter=0,splitLongWords=True)))
+        rows.append(cells)
     n=len(rows[0])
-    ratios={2:[.29,.71],3:[.38,.18,.44],4:[.18,.18,.32,.32]}.get(n,[1/n]*n)
+    ratios=TABLE_RATIOS.get(key,{2:[.28,.72],3:[.43,.17,.40],4:[.16,.15,.34,.35]}.get(n,[1/n]*n))
     t=LongTable(rows,colWidths=[WIDTH*x for x in ratios],repeatRows=1,hAlign="LEFT")
     t.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),PALE),("GRID",(0,0),(-1,-1),.3,RULE),
-        ("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4)]))
+        ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#f7f9fa")]),
+        ("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),5),
+        ("RIGHTPADDING",(0,0),(-1,-1),5),("TOPPADDING",(0,0),(-1,-1),3),
+        ("BOTTOMPADDING",(0,0),(-1,-1),3)]))
     return t
+
+def variant_examples(entry):
+    # Preserve different notes, operations and literals. Only exact duplicates
+    # (including note) are collapsed; no heuristic removal of real examples.
+    seen=set()
+    for v in entry.get("variants",[]):
+        key=(v["example"].strip(),v.get("note",""))
+        if key in seen:continue
+        seen.add(key);yield v
 
 def render(args):
     ref=json.loads((args.package/"preset/reference.json").read_text(encoding="utf-8"))
@@ -318,16 +385,20 @@ def render(args):
     guide=(HERE/"guide.md").read_text(encoding="utf-8")
     sources={name:(args.template/name).read_text(encoding="utf-8") for name in SOURCE_NAMES}
     grouped=groups(ref["entries"])
+    demo=observe_demo(args.template)
     chars="".join([preface,guide,json.dumps(ref,ensure_ascii=False),json.dumps(data,ensure_ascii=False),
                    json.dumps(QUICK,ensure_ascii=False),json.dumps(TABLE_TITLES,ensure_ascii=False),
-                   json.dumps(GROUPS,ensure_ascii=False),json.dumps(OBSERVE_TABLE,ensure_ascii=False),*sources.values(),
-                   "语言速查函数参考完整源码作者版本目录返回前言与使用指南使用约定进入点击条目跳转搜索全文各页可文本文件内存其他常用操作图模板文件夹组成每题复制一个独立题目程序答题生成提交源码用户全部选择依赖组装过程查阅调用编写测试检查并运行最大公约数最小公倍数返回参数返回值使用条件错误复杂度说明示例类型适用条件注意事项相关函数整数浮点数存储大小与范围为常见实现依平台而定中文空白非零调试局部示意添加观察标记按需进行仅指定元素对应版本下载正文。·±×−"])
+                   json.dumps(GROUPS,ensure_ascii=False),json.dumps(OBSERVE_TABLE,ensure_ascii=False),*sources.values(),*demo,
+                   "语言速查函数参考完整源码作者版本目录返回前言与使用指南使用约定进入点击条目跳转搜索全文各页可文本文件内存其他常用操作图模板文件夹组成每题复制一个独立题目程序答题生成提交源码用户全部选择依赖组装过程查阅调用编写测试检查并运行最大公约数最小公倍数返回参数返回值使用条件错误复杂度说明示例类型适用条件注意事项相关函数整数浮点数存储大小与范围为常见实现依平台而定中文空白非零调试局部示意添加观察标记按需进行仅指定元素对应版本下载正文实际运行输出自动生成原始程序局部省略宏定义矩阵嵌套结构体代码示例。·±×−"])
     with tempfile.TemporaryDirectory() as temp:
         path=Path(temp)/"CJK.ttf"
         embed_cjk(args.fonts/"NotoSansCJK-Regular.ttc",path,chars,font_number=2)
         pdfmetrics.registerFont(TTFont("CJK",str(path)))
+        bold=Path(temp)/"CJKBold.ttf"
+        embed_cjk(args.fonts/"NotoSansCJK-Bold.ttc",bold,chars,bold=True,font_number=2)
+        pdfmetrics.registerFont(TTFont("CJKBold",str(bold)))
         pdfmetrics.registerFont(TTFont("Code",str(args.mono)))
-        pdfmetrics.registerFontFamily("CJK",normal="CJK",bold="CJK",italic="CJK",boldItalic="CJK")
+        pdfmetrics.registerFontFamily("CJK",normal="CJK",bold="CJKBold",italic="CJK",boldItalic="CJKBold")
         args.output.parent.mkdir(parents=True,exist_ok=True)
         doc=BaseDocTemplate(str(args.output),pagesize=A4,leftMargin=M,rightMargin=M,topMargin=M,bottomMargin=M,
                             title="C语言考试手册 v"+ref["version"],author="Annouimo")
@@ -349,9 +420,17 @@ def render(args):
         for part in guide.strip().split("\n\n"):
             if part.startswith("## "):
                 lines=part.splitlines(); title=lines[0][3:]
-                if title in ("程序调试", "调试高级配置"): story.append(PageBreak())
+                if title in ("编写程序", "程序调试", "调试高级配置"): story.append(PageBreak())
                 story.append(Heading(title,GUIDE_HEADINGS[title],1))
                 if len(lines)>1:story.append(p("\n".join(lines[1:])))
+            elif part=="@figure observe":
+                original,generated,stderr,extra=demo
+                excerpt="\n".join(line for line in generated.splitlines() if "/* OBS */" in line)
+                story.extend(example_block("**main.c（原始程序）**",original))
+                story.extend(example_block("**debug.c（自动插入的语句，省略宏定义）**",excerpt))
+                story.extend(example_block("**stderr（实际运行输出）**",stderr))
+            elif part=="@observe_output":
+                story.extend(example_block("**矩阵与嵌套结构体的实际输出**",demo[3]))
             elif part.startswith("@figure "):story.append(Diagram(part.split()[1]))
             elif part.startswith("@code\n") and part.endswith("\n@endcode"):
                 story.extend(code(part.split("\n",1)[1].rsplit("\n",1)[0]))
@@ -367,7 +446,7 @@ def render(args):
         for label,key,keys in QUICK:
             story.append(Heading(label,"quick-"+key,1))
             for k in keys:
-                story.extend([Heading(TABLE_TITLES[k],"table-"+k,1),table(data["tables"][k]),Spacer(1,5)])
+                story.extend([Heading(TABLE_TITLES[k],"table-"+k,1),table(data["tables"][k],k),Spacer(1,5)])
             if key=="types":story.append(p("存储大小与范围为常见实现，并非 C99 统一规定；char 的符号和 long double 的表示依平台而定。"))
             if key=="math":
                 for row in data["indexes"]["math_other"]:story.append(p("**"+row["label"]+"**："+row["text"]))
@@ -375,8 +454,8 @@ def render(args):
         for label,entries in grouped:
             story.append(Heading(label,"group-"+entries[0]["id"]))
             for e in entries:
-                story.extend([Heading(e["title"],"entry-"+e["id"],1),p(e["summary"]),
-                              *code("\n".join(e["signatures"]))])
+                lead=[Heading(e["title"],"entry-"+e["id"],1),p(e["summary"]),*code("\n".join(e["signatures"]))]
+                story.append(KeepTogether(lead))
                 if e.get("description") and e["description"]!=e["summary"]:story.append(p(e["description"]))
                 for field,name in [("parameters","参数"),("returns","返回值"),("requirements","使用条件"),
                                    ("errors","错误"),("complexity","复杂度")]:
@@ -386,12 +465,10 @@ def render(args):
                         val="\n".join((x["name"]+"："+x.get("text",x.get("description",""))) if isinstance(x,dict) else str(x) for x in val)
                     story.append(p("**"+name+"**："+str(val),True))
                 if e.get("variants"):
-                    for variant in e["variants"]:
-                        story.append(p("**示例 · "+variant["label"]+"**",True))
-                        story.extend(code(variant["example"]))
-                        if variant.get("note"):story.append(p(variant["note"],True))
+                    for variant in variant_examples(e):
+                        story.extend(example_block("**示例 · "+variant["label"]+"**",variant["example"],variant.get("note")))
                 else:
-                    story.append(p("**示例**",True));story.extend(code(e["example"]))
+                    story.extend(example_block("**示例**",e["example"]))
         source_info={}
         story.append(NextPageTemplate("source"))
         for name,src in sources.items():

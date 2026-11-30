@@ -109,6 +109,14 @@ def pdf_test(path, report):
     links=doc[1].get_links()
     assert len(links)>30 and all(l["kind"]==fitz.LINK_GOTO and l["page"]>=2 for l in links), links[:2]
     total=sum(v["pages"] for v in info.values())
+    body="\n".join(p.get_text() for p in list(doc)[2:len(doc)-total])
+    assert "\ufffd" not in body and "\x00" not in body, "Missing glyph in handbook body"
+    assert "stderr" in body and "[L3]" in body and "sum = 10" in body
+    assert "scores=[90, 95, 88]" in body or "scores = [90, 95, 88]" in body
+    # Every body page should contain useful text, not just footer and heading.
+    for page_no in range(2,len(doc)-total):
+        text=doc[page_no].get_text().replace("返回目录","").strip()
+        assert len(text)>100, "Sparse body page: "+str(page_no+1)
     index=len(doc)-total
     assert index>=3
     # Appendix destinations must land on the first page of each file.
