@@ -85,19 +85,21 @@ def build(package, output):
     template = (HERE / "assemble.c.in").read_text(encoding="utf-8")
     if template.count("/* @GENERATED_METADATA@ */") != 1:
         raise ValueError("Invalid assembler template")
-    assembler = template.replace("/* @GENERATED_METADATA@ */", "\n".join(metadata))
+    paths = (HERE / "question_paths.c.in").read_text(encoding="utf-8")
+    assembler = template.replace("/* @GENERATED_METADATA@ */", "\n".join(metadata)).replace("/* @QUESTION_PATHS@ */", paths)
     output.mkdir(parents=True, exist_ok=True)
-    files = {"main.c": '#include "exam.h"\n\nint main(void)\n{\n    return 0;\n}\n',
-             "exam.h": "\n".join(head), "assemble.c": assembler,
-             "observe.c": (HERE / "observe.c").read_text(encoding="utf-8")}
+    files = {"main.c": '#include "kit/exam.h"\n\nint main(void)\n{\n    return 0;\n}\n',
+             "kit/exam.h": "\n".join(head), "kit/assemble.c": assembler,
+             "kit/observe.c": (HERE / "observe.c").read_text(encoding="utf-8").replace("/* @QUESTION_PATHS@ */", paths)}
     for name, content in files.items():
+        (output / name).parent.mkdir(parents=True, exist_ok=True)
         (output / name).write_bytes(content.encode("utf-8"))
     return version
 
 
 def archive(folder, destination):
     with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as z:
-        for name in ("main.c", "exam.h", "assemble.c", "observe.c"):
+        for name in ("main.c", "kit/exam.h", "kit/assemble.c", "kit/observe.c"):
             z.write(folder / name, "ExamTemplate/" + name)
 
 

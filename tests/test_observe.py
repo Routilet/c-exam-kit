@@ -14,9 +14,8 @@ class ObserveTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name)
-        for name in ("observe.c", "exam.h", "assemble.c"):
-            shutil.copyfile(TEMPLATE/name, self.path/name)
-        self.compile("observe.c", "observe.exe")
+        shutil.copytree(TEMPLATE,self.path,dirs_exist_ok=True)
+        self.compile("kit/observe.c", "kit/observe.exe")
 
     def command(self, args, **kw):
         result = subprocess.run(args, cwd=self.path, text=True, capture_output=True, **kw)
@@ -27,13 +26,13 @@ class ObserveTests(unittest.TestCase):
         self.command([CC, "-std=c99", "-Wall", "-Wextra", "-pedantic", src, "-o", exe, "-lm"])
 
     def check(self, body, expected, stdin=""):
-        source = '#include "exam.h"\n' + body
+        source = '#include "kit/exam.h"\n' + body
         (self.path/"main.c").write_text(source, encoding="utf-8")
         self.compile("main.c", "main.exe")
-        result = self.command([str(self.path/"observe.exe")])
-        debug = (self.path/"debug.c").read_text(encoding="utf-8")
+        result = self.command([str(self.path/"kit/observe.exe")])
+        debug = (self.path/"output/debug.c").read_text(encoding="utf-8")
         self.assertEqual((self.path/"main.c").read_text(encoding="utf-8"), source)
-        self.compile("debug.c", "debug.exe")
+        self.compile("output/debug.c", "debug.exe")
         original = self.command([str(self.path/"main.exe")], input=stdin)
         run = self.command([str(self.path/"debug.exe")], input=stdin)
         self.assertEqual(original.stdout, expected)
@@ -57,9 +56,9 @@ int main(void) {
         self.assertIn("[2, 7, 10, 0, 0, 0, 0, 0, 0, 0]", err)
         self.assertNotIn("Skipped", skipped)
         self.assertIn("sum += a[i]; /* OBS */", code)
-        self.compile("assemble.c", "assemble.exe")
-        self.command([str(self.path/"assemble.exe")])
-        submit = (self.path/"submit.c").read_text(encoding="utf-8")
+        self.compile("kit/assemble.c", "kit/assemble.exe")
+        self.command([str(self.path/"kit/assemble.exe")])
+        submit = (self.path/"output/submit.c").read_text(encoding="utf-8")
         self.assertNotIn("@obs", submit)
         self.assertNotIn("EXAM_OBS_", submit)
 

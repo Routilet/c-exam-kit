@@ -26,78 +26,77 @@ class TemplateTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.folder=Path(self.temp.name)
-        for name in ("main.c","exam.h","assemble.c"):
-            shutil.copyfile(TEMPLATE/name,self.folder/name)
-        compile_c("assemble.c",self.folder,"assemble.exe")
+        shutil.copytree(TEMPLATE,self.folder,dirs_exist_ok=True)
+        compile_c("kit/assemble.c",self.folder,"kit/assemble.exe")
 
     def check(self,source, expected, stdin=""):
         (self.folder/"main.c").write_text(source,encoding="utf-8")
         compile_c("main.c",self.folder,"main.exe")
-        run([str(self.folder/"assemble.exe")],self.folder)
-        result=(self.folder/"submit.c").read_text(encoding="utf-8")
-        self.assertNotIn('#include "exam.h"',result)
-        compile_c("submit.c",self.folder,"submit.exe")
+        run([str(self.folder/"kit/assemble.exe")],self.folder)
+        result=(self.folder/"output/submit.c").read_text(encoding="utf-8")
+        self.assertNotIn('#include "kit/exam.h"',result)
+        compile_c("output/submit.c",self.folder,"submit.exe")
         for name in ("main.exe","submit.exe"):
             self.assertEqual(run([str(self.folder/name)],self.folder,input=stdin).stdout,expected)
         return result
 
     def test_empty(self):
-        result=self.check('#include "exam.h"\nint main(void){return 0;}\n',"")
+        result=self.check('#include "kit/exam.h"\nint main(void){return 0;}\n',"")
         self.assertNotIn("gcd(",result)
 
     def test_dependency(self):
-        result=self.check('#include "exam.h"\nint main(void){printf("%llu\\n",gcd(read_ll(),18));return 0;}\n',"6\n","12\n")
+        result=self.check('#include "kit/exam.h"\nint main(void){printf("%llu\\n",gcd(read_ll(),18));return 0;}\n',"6\n","12\n")
         self.assertIn("exam_abs_ull",result)
         self.assertNotIn("static inline unsigned long long lcm",result)
         self.assertEqual(result.count("static inline unsigned long long gcd("),1)
 
     def test_comments_literals(self):
-        result=self.check('#include "exam.h"\n/* gcd */\nint main(void){printf("gcd\\n");return 0;}\n',"gcd\n")
+        result=self.check('#include "kit/exam.h"\n/* gcd */\nint main(void){printf("gcd\\n");return 0;}\n',"gcd\n")
         self.assertNotIn("static inline unsigned long long gcd(",result)
 
     def test_record(self):
-        self.check('#include "exam.h"\nstruct Record { int id; };\nstatic int cmp(const Record *a,const Record *b){return (a->id>b->id)-(a->id<b->id);}\nint main(void){Record a[]={{2},{1}};sort_records(a,2,cmp);printf("%d\\n",a[0].id);return 0;}\n',"1\n")
+        self.check('#include "kit/exam.h"\nstruct Record { int id; };\nstatic int cmp(const Record *a,const Record *b){return (a->id>b->id)-(a->id<b->id);}\nint main(void){Record a[]={{2},{1}};sort_records(a,2,cmp);printf("%d\\n",a[0].id);return 0;}\n',"1\n")
 
     def test_bad_input_removes_stale_output(self):
-        (self.folder/"submit.c").write_text("stale",encoding="utf-8")
+        (self.folder/"output").mkdir()
+        (self.folder/"output/submit.c").write_text("stale",encoding="utf-8")
         (self.folder/"main.c").write_text('#include "wrong.h"\n',encoding="utf-8")
-        r=subprocess.run([str(self.folder/"assemble.exe")],cwd=self.folder,capture_output=True)
+        r=subprocess.run([str(self.folder/"kit/assemble.exe")],cwd=self.folder,capture_output=True)
         self.assertNotEqual(r.returncode,0)
-        self.assertFalse((self.folder/"submit.c").exists())
+        self.assertFalse((self.folder/"output/submit.c").exists())
 
     def test_tools_find_question_folder(self):
-        source = '#include "exam.h"\nint main(void){return 0;}\n'
+        source = '#include "kit/exam.h"\nint main(void){return 0;}\n'
         (self.folder/"main.c").write_text(source, encoding="utf-8")
-        shutil.copyfile(TEMPLATE/"observe.c",self.folder/"observe.c")
-        compile_c("observe.c",self.folder,"observe.exe")
+        compile_c("kit/observe.c",self.folder,"kit/observe.exe")
         other=self.folder/"IDE working dir"
         other.mkdir()
         # A different main.c and stale outputs must not be touched.
-        for name in ("main.c","debug.c","submit.c"):
+        for name in ("main.c","output/debug.c","output/submit.c"):
+            (other/name).parent.mkdir(parents=True,exist_ok=True)
             (other/name).write_text("unrelated\n",encoding="utf-8")
-        for tool,output in (("observe","debug.c"),("assemble","submit.c")):
-            run([str(self.folder/(tool+".exe"))],other)
+        for tool,output in (("observe","output/debug.c"),("assemble","output/submit.c")):
+            run([str(self.folder/"kit"/(tool+".exe"))],other)
             self.assertTrue((self.folder/output).exists())
             self.assertEqual((other/output).read_text(encoding="utf-8"),"unrelated\n")
-        self.assertEqual((self.folder/"debug.c").read_text(encoding="utf-8"),source)
-        compile_c("submit.c",self.folder,"submit.exe")
+        self.assertEqual((self.folder/"output/debug.c").read_text(encoding="utf-8"),source.replace("kit/exam.h","../kit/exam.h"))
+        compile_c("output/submit.c",self.folder,"submit.exe")
 
     def test_tools_find_absolute_source_folder(self):
-        source = '#include "exam.h"\nint main(void){return 0;}\n'
+        source = '#include "kit/exam.h"\nint main(void){return 0;}\n'
         (self.folder/"main.c").write_text(source,encoding="utf-8")
-        shutil.copyfile(TEMPLATE/"observe.c",self.folder/"observe.c")
         other=self.folder/"build"
         other.mkdir()
-        for tool,output in (("observe","debug.c"),("assemble","submit.c")):
-            compile_c(str(self.folder/(tool+".c")),other,tool+".exe")
+        for tool,output in (("observe","output/debug.c"),("assemble","output/submit.c")):
+            compile_c(str(self.folder/"kit"/(tool+".c")),other,tool+".exe")
             run([str(other/(tool+".exe"))],other)
             self.assertTrue((self.folder/output).exists())
             self.assertFalse((other/output).exists())
 
     def test_version_mismatch(self):
-        header=self.folder/"exam.h"
+        header=self.folder/"kit/exam.h"
         header.write_text(header.read_text(encoding="utf-8").replace("C Exam Kit","Wrong Kit",1),encoding="utf-8")
-        r=subprocess.run([str(self.folder/"assemble.exe")],cwd=self.folder,capture_output=True)
+        r=subprocess.run([str(self.folder/"kit/assemble.exe")],cwd=self.folder,capture_output=True)
         self.assertNotEqual(r.returncode,0)
 
 
@@ -141,14 +140,15 @@ def pdf_test(path, report):
             if norm(lines)!=norm(expected):
                 import difflib
                 raise AssertionError("PDF source extraction mismatch: "+name+"\n"+"\n".join(list(difflib.unified_diff(norm(expected),norm(lines)))[:30]))
+            (folder/name).parent.mkdir(parents=True,exist_ok=True)
             (folder/name).write_text("\n".join(lines)+"\n",encoding="utf-8")
         compile_c("main.c",folder,"main.exe")
-        compile_c("observe.c",folder,"observe.exe")
-        run([str(folder/"observe.exe")],folder)
-        compile_c("debug.c",folder,"debug.exe")
-        compile_c("assemble.c",folder,"assemble.exe")
-        run([str(folder/"assemble.exe")],folder)
-        compile_c("submit.c",folder,"submit.exe")
+        compile_c("kit/observe.c",folder,"kit/observe.exe")
+        run([str(folder/"kit/observe.exe")],folder)
+        compile_c("output/debug.c",folder,"debug.exe")
+        compile_c("kit/assemble.c",folder,"kit/assemble.exe")
+        run([str(folder/"kit/assemble.exe")],folder)
+        compile_c("output/submit.c",folder,"submit.exe")
 
 
 if __name__=="__main__":

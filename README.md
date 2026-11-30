@@ -24,7 +24,7 @@ PR 构建与测试，不发布；main 上的新版本在自动测试通过后经
 
 ## IDE 模板与 PDF 考试手册
 
-模板和手册共用原有 manifest v2 与 reference v2，不改变 npm 资源协议。在课程允许的前提下，优先下载并解压同版本模板 ZIP；PDF 源码附录作为备用。源码页不含页眉、页脚、标题或行号，便于跨页复制。模板包含 main.c、exam.h、assemble.c、observe.c。组装器只生成 submit.c；调试生成器识别声明旁的 @obs 注释，生成带行内观察语句的 debug.c，观察输出写至 stderr。两者均不访问剪贴板或网络，也不修改 main.c。调试生成器是轻量级源码草稿工具，不是完整 C 解析器；复杂位置可能跳过，观察数据和指针必须有效。
+模板和手册共用原有 manifest v2 与 reference v2，不改变 npm 资源协议。在课程允许的前提下，优先下载并解压同版本模板 ZIP；PDF 源码附录作为备用。源码页不含页眉、页脚、标题或行号，便于跨页复制。模板根目录包含 main.c；kit/ 存放 exam.h、assemble.c、observe.c；output/ 由工具自动创建。组装器只生成 output/submit.c；调试生成器识别声明旁的 @obs 注释，生成带行内观察语句的 output/debug.c，观察输出写至 stderr。两者均不访问剪贴板或网络，也不修改 main.c。调试生成器是轻量级源码草稿工具，不是完整 C 解析器；复杂位置可能跳过，观察数据和指针必须有效。
 
 开发构建（Python 3.12、GCC、ReportLab、fonttools、PyMuPDF 和 Noto Sans CJK）：
 

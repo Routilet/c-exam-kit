@@ -7,98 +7,7 @@
 #include <ctype.h>
 #include <stdarg.h>
 
-/* Locate the question folder before reading or replacing any output.
- * Keep this helper identical in assemble.c and observe.c. */
-#ifdef _WIN32
-#include <windows.h>
-#include <direct.h>
-#include <wchar.h>
-#else
-#include <unistd.h>
-#endif
-
-static int question_file_exists(const char *name)
-{
-    FILE *f = fopen(name, "rb");
-    if (!f) return 0;
-    fclose(f);
-    return 1;
-}
-
-static int question_ready(const char *tool)
-{
-    return question_file_exists("main.c") && question_file_exists(tool);
-}
-
-/* Try the directory containing a filename. Restore cwd on failure. */
-static int question_try_path(const char *path, const char *tool)
-{
-    char dir[4096];
-    const char *slash;
-    size_t len;
-#ifdef _WIN32
-    wchar_t previous[32768];
-    const char *back;
-    if (!_wgetcwd(previous, 32768)) return 0;
-#else
-    char previous[4096];
-    if (!getcwd(previous, sizeof previous)) return 0;
-#endif
-    if (!path || !*path) return 0;
-    slash = strrchr(path, '/');
-#ifdef _WIN32
-    back = strrchr(path, '\\');
-    if (back && (!slash || back > slash)) slash = back;
-#endif
-    if (!slash) return 0;
-    len = (size_t)(slash - path) + 1;
-    if (len >= sizeof dir) return 0;
-    memcpy(dir, path, len);
-    dir[len] = 0;
-#ifdef _WIN32
-    if (_chdir(dir)) return 0;
-#else
-    if (chdir(dir)) return 0;
-#endif
-    if (question_ready(tool)) return 1;
-#ifdef _WIN32
-    if (_wchdir(previous)) exit(EXIT_FAILURE);
-#else
-    if (chdir(previous)) exit(EXIT_FAILURE);
-#endif
-    return 0;
-}
-
-static int question_folder(const char *program, const char *compiled,
-                           const char *tool)
-{
-#ifdef _WIN32
-    /* Use the wide native executable path, not a code-page conversion.
-     * This also supports Chinese names and spaces in the folder path. */
-    wchar_t path[32768], previous[32768], *slash;
-    DWORD n = GetModuleFileNameW(NULL, path, 32768);
-    if (n && n < 32768 && _wgetcwd(previous, 32768)) {
-        slash = wcsrchr(path, L'\\');
-        if (slash) {
-            slash[1] = 0;
-            if (!_wchdir(path)) {
-                if (question_ready(tool)) return 1;
-                if (_wchdir(previous)) return 0;
-            }
-        }
-    }
-#endif
-    if (question_try_path(program, tool)) return 1;
-    /* An absolute compile-time source path can help IDEs that place the
-     * executable in a separate build or temporary directory. */
-    if (compiled && (compiled[0] == '/'
-#ifdef _WIN32
-        || (compiled[0] && compiled[1] == ':') || compiled[0] == '\\'
-#endif
-        ) && question_try_path(compiled, tool)) return 1;
-    /* Preserve command-line use when only the binary and input remain. */
-    return question_file_exists("main.c");
-}
+/* @QUESTION_PATHS@ */
 
 #define MAX_SOURCE (2UL * 1024 * 1024)
 #define MAX_TOK 150000
@@ -147,7 +56,7 @@ static int depth;
 static void die(const char *s)
 {
     fprintf(stderr, "Observation generation failed: %s\n", s);
-    remove("debug.tmp");
+    remove("output/debug.tmp");
     exit(EXIT_FAILURE);
 }
 static void warn_at(int line, const char *s)
@@ -194,6 +103,7 @@ static void marker(size_t a,size_t b,int line)
     marks[nm].after=nt; marks[nm].line=line;
     memcpy(marks[nm].args,source+a,n); marks[nm].args[n]=0; ++nm;
 }
+static void add_edit(size_t pos,int order,const char *text);
 static void lex(void)
 {
     static int stack[MAX_TOK];
@@ -209,6 +119,15 @@ static void lex(void)
              * compilation is deliberately outside the supported subset. */
             size_t p=i+1;
             while(p<length && (source[p]==' ' || source[p]=='\t')) ++p;
+            /* Rebase quoted relative includes for output/debug.c. */
+            if(!strncmp(source+p,"include",7) && !id_char((unsigned char)source[p+7])) {
+                size_t q=p+7;
+                while(q<length && (source[q]==' ' || source[q]=='\t')) ++q;
+                if(q<length && source[q]=='"' && q+1<length
+                   && source[q+1]!='/' && source[q+1]!='\\'
+                   && !(q+2<length && source[q+2]==':'))
+                    add_edit(q+1,0,"../");
+            }
             if(!strncmp(source+p,"if",2) || !strncmp(source+p,"else",4)
                     || !strncmp(source+p,"elif",4) || !strncmp(source+p,"endif",5))
                 die("conditional preprocessing is not supported");
@@ -791,16 +710,17 @@ int main(int argc, char **argv)
     size_t pos=0;
     int i;
     FILE *old;
-    if (!question_folder(argc > 0 ? argv[0] : NULL, __FILE__, "observe.c")) {
-        fprintf(stderr, "Cannot find main.c. Save main.c beside observe.c, then compile and run again.\n");
+    if (!question_folder(argc > 0 ? argv[0] : NULL, __FILE__, "kit/observe.c")) {
+        fprintf(stderr, "Cannot find main.c. Keep main.c at the question root and the tools in kit/, then compile and run again.\n");
         return EXIT_FAILURE;
     }
-    old=fopen("debug.c","rb");
-    if(old) { fclose(old); if(remove("debug.c")) die("cannot remove old debug.c"); }
+    if (!question_output()) die("cannot create output directory");
+    old=fopen("output/debug.c","rb");
+    if(old) { fclose(old); if(remove("output/debug.c")) die("cannot remove old debug.c"); }
     load(); lex(); scan();
     for(i=0;i<nm;++i) if(!marks[i].used) warn_at(marks[i].line,"unrecognized @obs placement");
     qsort(edits,(size_t)ne,sizeof edits[0],edit_cmp);
-    out=fopen("debug.tmp","wb");
+    out=fopen("output/debug.tmp","wb");
     if(!out) die("cannot write debug.tmp");
     if(points) prelude();
     for(i=0;i<ne;++i) {
@@ -809,8 +729,8 @@ int main(int argc, char **argv)
     }
     if(fwrite(source+pos,1,length-pos,out)!=length-pos || ferror(out) || fclose(out))
         die("write failed");
-    if(rename("debug.tmp","debug.c")) die("cannot create debug.c");
+    if(rename("output/debug.tmp","output/debug.c")) die("cannot create debug.c");
     free(source);
-    printf("Generated debug.c: %d observation points, %d skipped.\n",points,skipped);
+    printf("Generated output/debug.c: %d observation points, %d skipped.\n",points,skipped);
     return EXIT_SUCCESS;
 }
