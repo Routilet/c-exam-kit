@@ -21,6 +21,12 @@ W, H = A4
 M = 37
 WIDTH = W - 2*M
 HEIGHT = H - 2*M
+# Source pages have their own compact, text-only frame.
+SOURCE_MARGIN = 10 * 72 / 25.4
+SOURCE_WIDTH = W - 2*SOURCE_MARGIN
+SOURCE_HEIGHT = H - 2*SOURCE_MARGIN
+SOURCE_SIZE = 5.0
+SOURCE_LEADING = 1.1
 INK = colors.HexColor("#25313e")
 MUTED = colors.HexColor("#566575")
 BLUE = colors.HexColor("#245f87")
@@ -187,7 +193,7 @@ class Navigation(Flowable):
             if key:
                 width=pdfmetrics.stringWidth(label,"CJK",sz)
                 c.linkRect("",key,(x,y-2,x+width,y+sz),relative=1,thickness=0)
-        c.setFont("CJK",8);c.setFillColor(MUTED);c.drawString(0,3,"点击条目跳转 · Ctrl+F 搜索全文 · 各页可返回目录")
+        c.setFont("CJK",8);c.setFillColor(MUTED);c.drawString(0,3,"点击条目跳转 · Ctrl+F 搜索全文 · 正文可返回目录")
 
 class Diagram(Flowable):
     def __init__(self, kind):
@@ -279,14 +285,13 @@ class Diagram(Flowable):
 
 class SourcePage(Flowable):
     def __init__(self, name, lines, size, first):
-        super().__init__();self.width,self.height=WIDTH,HEIGHT-1
+        super().__init__();self.width,self.height=SOURCE_WIDTH,SOURCE_HEIGHT-1
         self.name,self.lines,self.size,self.first=name,lines,size,first
     def draw(self):
         c=self.canv
         if self.first:c.bookmarkPage("source-"+self.name)
-        c.setFont("CJK",10);c.setFillColor(MUTED);c.drawString(0,self.height-12,self.name)
-        c.setFillColor(INK)
-        y=self.height-28
+        c.setFillColor(colors.black)
+        y=self.height-self.size
         for line in self.lines:
             x=0
             # Use a CJK glyph for any non-ASCII run, preserving the actual text.
@@ -294,8 +299,8 @@ class SourcePage(Flowable):
                 font="Code" if part.isascii() else "CJK"
                 c.setFont(font,self.size);c.drawString(x,y,part)
                 x+=pdfmetrics.stringWidth(part,font,self.size)
-            y-=self.size*1.18
-        if y<0:raise ValueError("Source pagination overflow")
+            y-=self.size*SOURCE_LEADING
+        if y < -self.size*SOURCE_LEADING:raise ValueError("Source pagination overflow")
 
 def table(data):
     rows=[[p(v,True) for v in row] for row in [data["columns"],*data["rows"]]]
@@ -316,7 +321,7 @@ def render(args):
     chars="".join([preface,guide,json.dumps(ref,ensure_ascii=False),json.dumps(data,ensure_ascii=False),
                    json.dumps(QUICK,ensure_ascii=False),json.dumps(TABLE_TITLES,ensure_ascii=False),
                    json.dumps(GROUPS,ensure_ascii=False),json.dumps(OBSERVE_TABLE,ensure_ascii=False),*sources.values(),
-                   "语言速查函数参考完整源码作者版本目录返回前言与使用指南使用约定进入点击条目跳转搜索全文各页可文本文件内存其他常用操作图模板文件夹组成每题复制一个独立题目程序答题生成提交源码用户全部选择依赖组装过程查阅调用编写测试检查并运行最大公约数最小公倍数返回参数返回值使用条件错误复杂度说明示例类型适用条件注意事项相关函数整数浮点数存储大小与范围为常见实现依平台而定中文空白非零调试局部示意添加观察标记按需进行仅指定元素。·±×−"])
+                   "语言速查函数参考完整源码作者版本目录返回前言与使用指南使用约定进入点击条目跳转搜索全文各页可文本文件内存其他常用操作图模板文件夹组成每题复制一个独立题目程序答题生成提交源码用户全部选择依赖组装过程查阅调用编写测试检查并运行最大公约数最小公倍数返回参数返回值使用条件错误复杂度说明示例类型适用条件注意事项相关函数整数浮点数存储大小与范围为常见实现依平台而定中文空白非零调试局部示意添加观察标记按需进行仅指定元素对应版本下载正文。·±×−"])
     with tempfile.TemporaryDirectory() as temp:
         path=Path(temp)/"CJK.ttf"
         embed_cjk(args.fonts/"NotoSansCJK-Regular.ttc",path,chars,font_number=2)
@@ -333,9 +338,13 @@ def render(args):
             c.drawRightString(W-M,18,str(d.page))
         def frame():return Frame(M,M,WIDTH,HEIGHT,leftPadding=0,rightPadding=0,topPadding=0,bottomPadding=0)
         doc.addPageTemplates([PageTemplate(id="front",frames=[frame()]),
-                              PageTemplate(id="body",frames=[frame()],onPage=page)])
+                              PageTemplate(id="body",frames=[frame()],onPage=page),
+                              PageTemplate(id="source",frames=[Frame(SOURCE_MARGIN,SOURCE_MARGIN,
+                                  SOURCE_WIDTH,SOURCE_HEIGHT,leftPadding=0,rightPadding=0,
+                                  topPadding=0,bottomPadding=0)])])
         story=[Cover(ref["version"]),PageBreak(),Navigation(grouped),NextPageTemplate("body"),PageBreak(),
                Heading("前言","preface"),*[p(x) for x in preface.strip().split("\n\n")],
+               Paragraph('<link href="https://github.com/Routilet/c-exam-kit/releases/tag/v'+escape(ref["version"])+'" color="#245f87">对应版本下载：GitHub Release v'+escape(ref["version"])+'</link>',style("release-link",10,15,spaceAfter=5)),
                Heading("使用指南","guide")]
         for part in guide.strip().split("\n\n"):
             if part.startswith("## "):
@@ -384,16 +393,17 @@ def render(args):
                 else:
                     story.append(p("**示例**",True));story.extend(code(e["example"]))
         source_info={}
+        story.append(NextPageTemplate("source"))
         for name,src in sources.items():
             if "\t" in src:raise ValueError("Source must be expanded before PDF: "+name)
             lines=src.splitlines()
             def line_width(line,size):
                 return sum(pdfmetrics.stringWidth(part,"Code" if part.isascii() else "CJK",size)
                            for part in re.findall(r"[\x20-\x7e]+|[^\x20-\x7e]+",line))
-            size=6.0
-            while size>3.5 and max(line_width(l,size) for l in lines)>WIDTH:size-=.25
-            if max(line_width(l,size) for l in lines)>WIDTH:raise ValueError("Overwide source: "+name)
-            per=int((HEIGHT-35)/(size*1.18))
+            size=SOURCE_SIZE
+            while size>3.5 and max(line_width(l,size) for l in lines)>SOURCE_WIDTH:size-=.25
+            if max(line_width(l,size) for l in lines)>SOURCE_WIDTH:raise ValueError("Overwide source: "+name)
+            per=int((SOURCE_HEIGHT-2*size)/(size*SOURCE_LEADING))
             source_info[name]={"size":size,"lines":len(lines),"pages":(len(lines)+per-1)//per}
             for i in range(0,len(lines),per):
                 story.extend([PageBreak(),SourcePage(name,lines[i:i+per],size,i==0)])

@@ -81,19 +81,26 @@ def pdf_test(path, report):
     assert len(links)>30 and all(l["kind"]==fitz.LINK_GOTO and l["page"]>=2 for l in links), links[:2]
     total=sum(v["pages"] for v in info.values())
     index=len(doc)-total
+    assert index>=3
+    # Appendix destinations must land on the first page of each file.
+    source_pages=[]
+    start=index
+    for stats in info.values():
+        source_pages.append(start)
+        start+=stats["pages"]
+    assert all(any(l["page"]==p for l in links) for p in source_pages)
     with tempfile.TemporaryDirectory() as tmp:
         folder=Path(tmp)
         for name, stats in info.items():
             lines=[]
             for page_no in range(index,index+stats["pages"]):
                 page=doc[page_no]
-                # Exclude the file label and return/page footer. Use layout
-                # coordinates to preserve source lines; ignore blank lines.
-                rect=fitz.Rect(36,56,page.rect.width-36,page.rect.height-36)
-                lines.extend(page.get_text("text",clip=rect,sort=False).splitlines())
+                # No clipping: the entire page must contain source only.
+                assert not page.get_links(), "Unexpected link on source page"
+                lines.extend(page.get_text("text",sort=False).splitlines())
             index+=stats["pages"]
             expected=(TEMPLATE/name).read_text(encoding="utf-8").splitlines()
-            norm=lambda xs:[x.strip() for x in xs if x.strip()]
+            norm=lambda xs:[x.rstrip() for x in xs if x.strip()]
             if norm(lines)!=norm(expected):
                 import difflib
                 raise AssertionError("PDF source extraction mismatch: "+name+"\n"+"\n".join(list(difflib.unified_diff(norm(expected),norm(lines)))[:30]))
