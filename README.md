@@ -22,4 +22,19 @@ npm pack ./dist/package
 
 PR 构建与测试，不发布；main 上的新版本在自动测试通过后经 npm Trusted Publishing (OIDC) 发布，正式版本使用 latest，测试版本使用 next。版本已存在则跳过，registry 查询异常时停止。数据包仍使用 preset/manifest.json 和 preset/reference.json；不维护旧版目录投影。授权见 [LICENSING.md](LICENSING.md)。
 
+## IDE 模板与 PDF 考试手册
+
+模板和手册共用原有 manifest v2 与 reference v2，不改变 npm 资源协议。PDF 的使用指南仅说明从源码附录建立文件，使用前须确认课程许可。模板包含 main.c、exam.h、assemble.c，组装器只生成 submit.c，不访问剪贴板或网络。
+
+开发构建（Python 3.12、GCC、ReportLab、fonttools、PyMuPDF 和 Noto Sans CJK）：
+
+```sh
+npm run build
+python tools/ide-template/build.py --zip dist/handbook/template.zip
+python handbook/build_pdf.py --output dist/handbook/handbook.pdf --layout-report dist/handbook/layout.json
+python tests/test_ide_template.py --pdf dist/handbook/handbook.pdf --layout-report dist/handbook/layout.json
+```
+
+GitHub Actions 单独构建并测试 PDF 与 ZIP，PR 仅生成预览制品；main 版本变更后从同一资源构建发行，不覆盖旧版本。考试环境的 PDF 阅读器及 Dev-C++ 复制、编译、运行目录仍需真机验收。
+
 历史单文件生成器、考试 PDF 与早期手册见 [v0.6.4](https://github.com/Routilet/c-exam-kit/releases/tag/v0.6.4)。
