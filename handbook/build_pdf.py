@@ -101,7 +101,7 @@ def escape(s):
     return html.escape(str(s))
 
 def code_markup(s, preserve_spaces=False):
-    return "<br/>".join(highlight_lines(s,DESIGN["codeColors"]))
+    return "<font name='Code'>"+"<br/>".join(highlight_lines(s,DESIGN["codeColors"]))+"</font>"
 
 def inline(s):
     # Only interpret math/markup outside literal code.
@@ -284,7 +284,7 @@ class Navigation(Flowable):
 class Diagram(Flowable):
     def __init__(self, kind):
         super().__init__();self.kind=kind;self.width=WIDTH
-        self.height={"files":135,"folders":80,"example":137,"assemble":92,"flow":98}[kind]
+        self.height={"files":135,"folders":80,"example":137,"assemble":92,"flow":168}[kind]
     def draw(self):
         c=self.canv
         def text(x,y,s,sz=9,col=INK):
@@ -330,17 +330,29 @@ class Diagram(Flowable):
             box(355,30,WIDTH-355,42,"submit.c","独立提交源码")
             text(WIDTH/2,1,"图 5  组装过程",8,MUTED)
         else:
-            names=("复制模板","编写与测试","运行组装器","检查并提交")
-            w=(WIDTH-36)/4
-            for i,name in enumerate(names):
-                x=i*(w+12);box(x,64,w,33,name)
-                if i<3:arrow(x+w,80,x+w+12,80)
-            x=w+12
-            arrow(x+w/2,64,x+w/2,51)
-            box(x,15,w,36,"observe.c","生成 output/debug.c")
-            arrow(x+w,33,x+w+12,33)
-            box(2*(w+12),15,w,36,"运行 debug.c","修改 main.c")
-            text(WIDTH/2,2,"图 6  完整答题流程（调试按需进行）",8,MUTED)
+            # A single dependency and workflow diagram, not an IDE-specific workflow.
+            w=145
+            box(0,119,w,38,"kit/exam.h","函数资源库")
+            box((WIDTH-w)/2,119,w,38,"main.c","答题程序")
+            c.setStrokeColor(MUTED);c.setDash(3,2)
+            arrow((WIDTH-w)/2,139,w+3,139);c.setDash()
+            x=(WIDTH-w)/2; center=WIDTH/2
+            left=0;right=WIDTH-w
+            c.setStrokeColor(MUTED);c.line(center,119,center,107)
+            c.line(left+w/2,107,right+w/2,107)
+            arrow(left+w/2,107,left+w/2,96)
+            arrow(right+w/2,107,right+w/2,96)
+            box(left,58,w,38,"kit/observe.c","插入调试语句")
+            box(right,58,w,38,"kit/assemble.c","组装所需函数")
+            arrow(left+w/2,58,left+w/2,48)
+            arrow(right+w/2,58,right+w/2,48)
+            box(left,12,w,36,"output/debug.c","运行并观察")
+            box(right,12,w,36,"output/submit.c","检查并提交")
+            c.setStrokeColor(HEADING["category"]);c.setDash(3,2)
+            c.line(left+w,30,center,30);c.line(center,30,center,107)
+            c.setDash()
+            text(center,17,"发现问题，修改 main.c",8,HEADING["category"])
+            text(WIDTH/2,1,"答题、调试与提交的关系",8,MUTED)
 
 class SourcePage(Flowable):
     def __init__(self, name, lines, size, first, last, marker_font):
@@ -444,7 +456,7 @@ def render(args):
     chars="".join([preface,guide,json.dumps(ref,ensure_ascii=False),json.dumps(data,ensure_ascii=False),
                    json.dumps(QUICK,ensure_ascii=False),json.dumps(TABLE_TITLES,ensure_ascii=False),
                    json.dumps(GROUPS,ensure_ascii=False),json.dumps(OBSERVE_TABLE,ensure_ascii=False),json.dumps(DEFAULT_TABLE,ensure_ascii=False),*sources.values(),*demo,
-                   "语言速查函数参考完整源码作者版本目录返回前言与使用指南使用约定进入点击条目跳转搜索全文各页可文本文件内存其他常用操作图模板文件夹组成每题复制一个独立题目程序答题生成提交源码用户全部选择依赖组装过程查阅调用编写测试检查并运行最大公约数最小公倍数返回参数返回值使用条件错误复杂度说明示例类型适用条件注意事项相关函数整数浮点数存储大小与范围为常见实现依平台而定中文空白非零调试局部示意添加观察标记按需进行仅指定元素对应版本下载正文实际运行输出自动生成原始程序局部省略宏定义矩阵嵌套结构体代码示例同法、（）像标准库一样使用板子编写与提交自动插入调试语句观察标记速查预制工具调试生成器源码组装器提交源码完整程序省略未使用的字符字符串辅助函数累加函数实现原始程序生成结果·±×−"])
+                   "语言速查函数参考完整源码作者版本目录返回前言与使用指南使用约定进入点击条目跳转搜索全文各页可文本文件内存其他常用操作图模板文件夹组成每题复制一个独立题目程序答题生成提交源码用户全部选择依赖组装过程查阅调用编写测试检查并运行最大公约数最小公倍数返回参数返回值使用条件错误复杂度说明示例类型适用条件注意事项相关函数整数浮点数存储大小与范围为常见实现依平台而定中文空白非零调试局部示意添加观察标记按需进行仅指定元素对应版本下载正文实际运行输出自动生成原始程序局部省略宏定义矩阵嵌套结构体代码示例同法、（）发现问题修改关系像标准库一样使用板子编写与提交自动插入调试语句观察标记速查预制工具调试生成器源码组装器提交源码完整程序省略未使用的字符字符串辅助函数累加函数实现原始程序生成结果·±×−"])
     with tempfile.TemporaryDirectory() as temp:
         path=Path(temp)/"CJK.ttf"
         embed_cjk(args.fonts/"NotoSansCJK-Regular.ttc",path,chars,font_number=2)
@@ -543,10 +555,25 @@ def render(args):
             size=SOURCE_SIZE
             while size>3.5 and max(line_width(l,size) for l in lines)>SOURCE_WIDTH:size-=.25
             if max(line_width(l,size) for l in lines)>SOURCE_WIDTH:raise ValueError("Overwide source: "+name)
-            per=int((SOURCE_HEIGHT-2*size-52)/(size*SOURCE_LEADING))
-            source_info[name]={"size":size,"lines":len(lines),"pages":(len(lines)+per-1)//per}
-            for i in range(0,len(lines),per):
-                story.extend([PageBreak(),SourcePage(name,lines[i:i+per],size,i==0,i+per>=len(lines),args.mono)])
+            # Only the first/last page reserves marker space; middle pages remain dense.
+            leading=size*SOURCE_LEADING
+            per=int((SOURCE_HEIGHT-2*size)/leading)
+            first_cap=int((SOURCE_HEIGHT-2*size-24)/leading)
+            last_cap=int((SOURCE_HEIGHT-2*size-28)/leading)
+            both_cap=int((SOURCE_HEIGHT-2*size-52)/leading)
+            chunks=[]
+            if len(lines)<=both_cap:
+                chunks=[lines]
+            else:
+                end=min(first_cap,len(lines)-1)
+                chunks.append(lines[:end])
+                while len(lines)-end>last_cap:
+                    take=min(per,len(lines)-end-1)
+                    chunks.append(lines[end:end+take]);end+=take
+                chunks.append(lines[end:])
+            source_info[name]={"size":size,"lines":len(lines),"pages":len(chunks)}
+            for i,chunk in enumerate(chunks):
+                story.extend([PageBreak(),SourcePage(name,chunk,size,i==0,i==len(chunks)-1,args.mono)])
         # Two-pass render: collect actual appendix pages, then render page ranges.
         # Keep the one-page navigation independent of page numbers.
         doc.build(story)

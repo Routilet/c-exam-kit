@@ -136,6 +136,9 @@ def pdf_test(path, report):
                 page=doc[page_no]
                 # No clipping: the entire page must contain source only.
                 assert not page.get_links(), "Unexpected link on source page"
+                # Only first/last pages carry non-text markers.
+                marker_count=int(page_no==index)+int(page_no==index+stats["pages"]-1)
+                assert len(page.get_image_info())==marker_count, "Wrong source boundary marker count"
                 lines.extend(page.get_text("text",sort=False).splitlines())
             index+=stats["pages"]
             expected=(TEMPLATE/name).read_text(encoding="utf-8").splitlines()
