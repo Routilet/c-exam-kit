@@ -140,7 +140,7 @@ int main(void) {
         double a=2;
         a += 3;
     }
-    int b[100]; // @obs
+    int b[1]; // @obs
     b[0]=7;
     a += b[0];
     printf("%d\\n", a);
@@ -149,7 +149,52 @@ int main(void) {
 """, "8\n")
         self.assertNotIn("a = 5", err)
         self.assertIn("a = 8", err)
-        self.assertIn("initialize aggregate", skipped)
+        self.assertIn("b = [7]", err)
+        self.assertNotIn("initialize aggregate", skipped)
+
+    def test_same_line_and_side_effects(self):
+        err, code, skipped = self.check("""
+int main(void) {
+    int a=0; // @obs
+    a=1; a=2; a=3;
+    printf("%d\n",a++);
+    int b=++a;
+    if (a=6) { a=7; } else { a=8; }
+    printf("%d %d\n",a,b);
+    return 0;
+}
+""".replace("%d\n", "%d\\n").replace("%d %d\n", "%d %d\\n"), "3\n7 5\n")
+        for value in range(8):
+            self.assertIn("a = "+str(value),err)
+
+    def test_bounds_and_strings(self):
+        err, code, skipped = self.check("""
+int main(void) {
+    int n=3;
+    int a[2]={1,2}; // @obs n
+    n=-1; a[0]=3;
+    char s[3]={'a','b','c'}; // @obs
+    double x=INFINITY; // @obs
+    return 0;
+}
+""", "")
+        self.assertIn("[WARN: requested 3, capacity 2]",err)
+        self.assertIn("[WARN: negative length -1]",err)
+        self.assertIn("missing null terminator",err)
+        self.assertIn("inf",err)
+        self.assertNotIn("\x1b",err)
+
+    def test_uninitialized_generation(self):
+        source = '#include "kit/exam.h"\nint main(void) {\nint x; // @obs\nx+=1;\nint a[10]; // @obs\na[0]=2;\nint *p; // @obs\np=NULL;\nreturn 0;\n}\n'
+        (self.path/"main.c").write_text(source,encoding="utf-8")
+        self.command([str(self.path/"kit/observe.exe")])
+        debug=(self.path/"output/debug.c").read_text(encoding="utf-8")
+        self.assertIn("x+=1; /* OBS */",debug)
+        self.assertIn("a[0]=2; /* OBS */",debug)
+        self.assertIn("p=NULL; /* OBS */",debug)
+        self.assertIn("int x; // @obs",debug)
+        self.compile("output/debug.c","debug.exe")
+        # Do not execute undefined reads merely to assert an arbitrary value.
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
