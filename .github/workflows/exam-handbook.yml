@@ -17,14 +17,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: exam-handbook-${ github.ref }}
+  group: exam-handbook-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     outputs:
-      version: ${ steps.version.outputs.version }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,21 +52,22 @@ jobs:
           python tools/ide-template/build.py --zip "dist/handbook/c-exam-template-v$version.zip"
       - name: Build PDF
         env:
-          VERSION: ${ steps.version.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           python handbook/build_pdf.py --output "dist/handbook/c-exam-handbook-v$VERSION.pdf" --layout-report dist/handbook/layout.json
       - name: Test generated files and PDF text extraction
         env:
-          VERSION: ${ steps.version.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           python tests/test_ide_template.py --pdf "dist/handbook/c-exam-handbook-v$VERSION.pdf" --layout-report dist/handbook/layout.json
+          python tests/test_observe.py
           python tests/test_lightweight_io.py
           python tests/test_lightweight_algorithms.py
       - name: Render representative pages for visual review
         if: always()
         run: |
           python - <<'PY'
-          import fitz
+          import pymupdf as fitz
           from pathlib import Path
           for file in Path("dist/handbook").glob("*.pdf"):
               doc=fitz.open(file)
@@ -105,8 +106,8 @@ jobs:
           path: release
       - name: Publish assets without overwriting existing releases
         env:
-          GH_TOKEN: ${ github.token }}
-          VERSION: ${ needs.build.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
           tag="v$VERSION"
