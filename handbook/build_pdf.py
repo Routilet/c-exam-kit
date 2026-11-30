@@ -370,13 +370,32 @@ def table(data,key=None):
     return t
 
 def variant_examples(entry):
-    # Preserve different notes, operations and literals. Only exact duplicates
-    # (including note) are collapsed; no heuristic removal of real examples.
-    seen=set()
+    """Group only identical numeric examples after type/symbol specialization.
+
+    Different inputs, formats, comments or notes remain separate examples.
+    Every signature is still printed, regardless of example grouping.
+    """
+    groups={}
+    suffixes={"int":("int","ints"),"long long":("ll","lls"),
+              "double":("double","doubles")}
     for v in entry.get("variants",[]):
-        key=(v["example"].strip(),v.get("note",""))
-        if key in seen:continue
-        seen.add(key);yield v
+        label=v["label"]
+        example=v["example"].strip()
+        if label in suffixes:
+            normalized=re.sub(r"\b"+re.escape(label)+r"\b","<numeric-type>",example)
+            for suffix in suffixes[label]:
+                normalized=re.sub(r"(?<=_)"+re.escape(suffix)+r"\b","<numeric-suffix>",normalized)
+            # Do not group across different types unless the example contains
+            # an actual specialization; identical text is safe as well.
+            key=(normalized,v.get("note",""))
+        else:
+            key=(example,v.get("note",""))
+        if key in groups:groups[key]["labels"].append(label)
+        else:groups[key]={"example":v["example"],"note":v.get("note",""),"labels":[label]}
+    for g in groups.values():
+        labels=g["labels"]
+        yield {"example":g["example"],"note":g["note"],
+               "label":labels[0]+("（"+ "、".join(labels[1:])+" 同法）" if len(labels)>1 else "")}
 
 def render(args):
     ref=json.loads((args.package/"preset/reference.json").read_text(encoding="utf-8"))
@@ -389,7 +408,7 @@ def render(args):
     chars="".join([preface,guide,json.dumps(ref,ensure_ascii=False),json.dumps(data,ensure_ascii=False),
                    json.dumps(QUICK,ensure_ascii=False),json.dumps(TABLE_TITLES,ensure_ascii=False),
                    json.dumps(GROUPS,ensure_ascii=False),json.dumps(OBSERVE_TABLE,ensure_ascii=False),*sources.values(),*demo,
-                   "语言速查函数参考完整源码作者版本目录返回前言与使用指南使用约定进入点击条目跳转搜索全文各页可文本文件内存其他常用操作图模板文件夹组成每题复制一个独立题目程序答题生成提交源码用户全部选择依赖组装过程查阅调用编写测试检查并运行最大公约数最小公倍数返回参数返回值使用条件错误复杂度说明示例类型适用条件注意事项相关函数整数浮点数存储大小与范围为常见实现依平台而定中文空白非零调试局部示意添加观察标记按需进行仅指定元素对应版本下载正文实际运行输出自动生成原始程序局部省略宏定义矩阵嵌套结构体代码示例。·±×−"])
+                   "语言速查函数参考完整源码作者版本目录返回前言与使用指南使用约定进入点击条目跳转搜索全文各页可文本文件内存其他常用操作图模板文件夹组成每题复制一个独立题目程序答题生成提交源码用户全部选择依赖组装过程查阅调用编写测试检查并运行最大公约数最小公倍数返回参数返回值使用条件错误复杂度说明示例类型适用条件注意事项相关函数整数浮点数存储大小与范围为常见实现依平台而定中文空白非零调试局部示意添加观察标记按需进行仅指定元素对应版本下载正文实际运行输出自动生成原始程序局部省略宏定义矩阵嵌套结构体代码示例同法、（）·±×−"])
     with tempfile.TemporaryDirectory() as temp:
         path=Path(temp)/"CJK.ttf"
         embed_cjk(args.fonts/"NotoSansCJK-Regular.ttc",path,chars,font_number=2)
@@ -450,7 +469,7 @@ def render(args):
             if key=="types":story.append(p("存储大小与范围为常见实现，并非 C99 统一规定；char 的符号和 long double 的表示依平台而定。"))
             if key=="math":
                 for row in data["indexes"]["math_other"]:story.append(p("**"+row["label"]+"**："+row["text"]))
-        story.extend([PageBreak(),Heading("Exam Kit 函数参考","reference")])
+        story.extend([Heading("Exam Kit 函数参考","reference")])
         for label,entries in grouped:
             story.append(Heading(label,"group-"+entries[0]["id"]))
             for e in entries:
