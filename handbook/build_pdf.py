@@ -54,7 +54,23 @@ TABLE_TITLES = dict(integers="整数类型", floating="浮点类型", literals="
     format_basic="基础格式速查", format_variations="常用格式变化",
     math_common="常用数学函数", integer_abs="整数绝对值", strings="字符串函数",
     file_io="文件操作", file_modes="文件打开模式", allocation="分配与释放", memory_ops="内存操作")
-SOURCE_NAMES = ("main.c", "exam.h", "assemble.c")
+SOURCE_NAMES = ("main.c", "exam.h", "assemble.c", "observe.c")
+GUIDE_HEADINGS = {
+    "准备文件": "guide-prepare", "编写程序": "guide-write",
+    "编译与测试": "guide-test", "程序调试": "guide-observe",
+    "调试高级配置": "guide-observe-advanced", "生成并提交源码": "guide-submit",
+    "使用约定": "guide-conventions",
+}
+OBSERVE_TABLE = {
+    "columns": ["标记", "观察方式"],
+    "rows": [
+        ["// @obs", "默认观察；按声明识别类型"],
+        ["// @obs n", "观察前 n 个元素（数组或指针）"],
+        ["// @obs n m", "观察二维数组前 n 行 m 列"],
+        ["// @obs : id score", "仅观察指定结构体成员"],
+        ["// @obs n : id score", "观察前 n 个结构体的指定成员"],
+    ],
+}
 
 def groups(entries):
     result = {label: [] for label, _ in GROUPS}
@@ -147,8 +163,7 @@ class Navigation(Flowable):
                 x+=width+12
             y-=4
         heading("前言与使用指南",True)
-        links([("前言","preface"),("准备文件","guide-0"),("编写程序","guide-1"),
-               ("编译与测试","guide-2"),("生成并提交源码","guide-3"),("使用约定","guide-4")])
+        links([("前言","preface"),*GUIDE_HEADINGS.items()])
         heading("C语言速查",True)
         for label,key,keys in QUICK:
             if key=="other": links([(label,"quick-"+key)])
@@ -177,7 +192,7 @@ class Navigation(Flowable):
 class Diagram(Flowable):
     def __init__(self, kind):
         super().__init__();self.kind=kind;self.width=WIDTH
-        self.height={"files":75,"folders":89,"example":137,"assemble":96,"flow":72}[kind]
+        self.height={"files":75,"folders":89,"example":137,"assemble":96,"observe":222,"flow":104}[kind]
     def draw(self):
         c=self.canv
         def text(x,y,s,sz=9,col=INK):
@@ -192,7 +207,8 @@ class Diagram(Flowable):
             elif yy<y:c.line(xx,yy,xx-3,yy+5);c.line(xx,yy,xx+3,yy+5)
         w=(WIDTH-24)/3
         if self.kind=="files":
-            for i,(name,detail) in enumerate(zip(SOURCE_NAMES,("答题程序","全量函数库","生成提交源码"))):
+            w=(WIDTH-36)/4
+            for i,(name,detail) in enumerate(zip(SOURCE_NAMES,("答题程序","全量函数库","生成提交源码","生成调试源码"))):
                 box(i*(w+12),22,w,40,name,detail)
             text(WIDTH/2,4,"图 1  模板文件夹组成",8,MUTED)
         elif self.kind=="folders":
@@ -211,6 +227,35 @@ class Diagram(Flowable):
             for i,line in enumerate(['#include "exam.h"','int main(void) {','    long long a = read_ll();','    long long b = read_ll();','    printf("%llu\\n", gcd(a,b));','    return 0;','}']):
                 c.drawString(213,108-13*i,line)
             text(WIDTH/2,1,"图 3  查阅条目并调用函数",8,MUTED)
+        elif self.kind=="observe":
+            # Show actual source, generated inline markers and stderr together.
+            c.setFillColor(PALE);c.setStrokeColor(RULE)
+            c.roundRect(0,104,WIDTH,112,4,fill=1,stroke=1)
+            c.setFont("CJK",10);c.setFillColor(BLUE);c.drawString(10,202,"main.c")
+            c.setFont("Code",9)
+            lines=['int a[100] = {2, 5, 3}; // @obs','int sum = 0;           // @obs',
+                   'for (int i=0; i<3; ++i) {','    sum += a[i];','    a[i] = sum;','}']
+            for i,line in enumerate(lines):
+                if "// @obs" in line:
+                    a,b=line.split("// @obs")
+                    c.setFillColor(INK);c.drawString(10,188-13*i,a)
+                    c.setFillColor(BLUE);c.drawString(10+pdfmetrics.stringWidth(a,"Code",9),188-13*i,"// @obs")
+                else:
+                    c.setFillColor(INK);c.drawString(10,188-13*i,line)
+            arrow(WIDTH/2,104,WIDTH/2,89)
+            text(WIDTH/2+65,93,"运行 observe.c",8,BLUE)
+            c.setFillColor(PALE);c.setStrokeColor(RULE)
+            c.roundRect(0,15,WIDTH,73,4,fill=1,stroke=1)
+            c.setFont("Code",8);c.setFillColor(INK)
+            c.drawString(10,75,"debug.c")
+            c.drawString(10,62,"sum += a[i]; /* OBS */ EXAM_OBS_1(4, sum);")
+            c.setStrokeColor(RULE);c.line(10,54,WIDTH-10,54)
+            c.setFont("CJK",8);c.setFillColor(MUTED);c.drawString(10,42,"运行 debug.c：")
+            c.setFont("Code",8);c.setFillColor(INK)
+            c.drawString(100,42,"[L4] sum = 2")
+            c.drawString(100,29,"[L4] sum = 7")
+            c.drawString(280,29,"[L4] sum = 10")
+            text(WIDTH/2,2,"图 4  添加观察标记、生成并运行调试程序（局部示意）",8,MUTED)
         elif self.kind=="assemble":
             box(0,53,145,34,"main.c","用户源码")
             box(0,13,145,34,"exam.h","全部函数")
@@ -218,14 +263,19 @@ class Diagram(Flowable):
             box(175,30,155,42,"assemble.c","选择函数与依赖")
             arrow(330,51,355,51)
             box(355,30,WIDTH-355,42,"submit.c","独立提交源码")
-            text(WIDTH/2,1,"图 4  组装过程",8,MUTED)
+            text(WIDTH/2,1,"图 5  组装过程",8,MUTED)
         else:
             names=("复制模板","编写与测试","运行组装器","检查并提交")
             w=(WIDTH-36)/4
             for i,name in enumerate(names):
-                x=i*(w+12);box(x,24,w,33,name)
-                if i<3:arrow(x+w,40,x+w+12,40)
-            text(WIDTH/2,4,"图 5  完整答题流程",8,MUTED)
+                x=i*(w+12);box(x,64,w,33,name)
+                if i<3:arrow(x+w,80,x+w+12,80)
+            x=w+12
+            arrow(x+w/2,64,x+w/2,51)
+            box(x,15,w,36,"observe.c","生成 debug.c")
+            arrow(x+w,33,x+w+12,33)
+            box(2*(w+12),15,w,36,"运行 debug.c","修改 main.c")
+            text(WIDTH/2,2,"图 6  完整答题流程（调试按需进行）",8,MUTED)
 
 class SourcePage(Flowable):
     def __init__(self, name, lines, size, first):
@@ -265,8 +315,8 @@ def render(args):
     grouped=groups(ref["entries"])
     chars="".join([preface,guide,json.dumps(ref,ensure_ascii=False),json.dumps(data,ensure_ascii=False),
                    json.dumps(QUICK,ensure_ascii=False),json.dumps(TABLE_TITLES,ensure_ascii=False),
-                   json.dumps(GROUPS,ensure_ascii=False),*sources.values(),
-                   "语言速查函数参考完整源码作者版本目录返回前言与使用指南使用约定进入点击条目跳转搜索全文各页可文本文件内存其他常用操作图模板文件夹组成每题复制一个独立题目程序答题生成提交源码用户全部选择依赖组装过程查阅调用编写测试检查并运行最大公约数最小公倍数返回参数返回值使用条件错误复杂度说明示例类型适用条件注意事项相关函数整数浮点数存储大小与范围为常见实现依平台而定中文空白非零。·±×−"])
+                   json.dumps(GROUPS,ensure_ascii=False),json.dumps(OBSERVE_TABLE,ensure_ascii=False),*sources.values(),
+                   "语言速查函数参考完整源码作者版本目录返回前言与使用指南使用约定进入点击条目跳转搜索全文各页可文本文件内存其他常用操作图模板文件夹组成每题复制一个独立题目程序答题生成提交源码用户全部选择依赖组装过程查阅调用编写测试检查并运行最大公约数最小公倍数返回参数返回值使用条件错误复杂度说明示例类型适用条件注意事项相关函数整数浮点数存储大小与范围为常见实现依平台而定中文空白非零调试局部示意添加观察标记按需进行仅指定元素。·±×−"])
     with tempfile.TemporaryDirectory() as temp:
         path=Path(temp)/"CJK.ttf"
         embed_cjk(args.fonts/"NotoSansCJK-Regular.ttc",path,chars,font_number=2)
@@ -287,12 +337,16 @@ def render(args):
         story=[Cover(ref["version"]),PageBreak(),Navigation(grouped),NextPageTemplate("body"),PageBreak(),
                Heading("前言","preface"),*[p(x) for x in preface.strip().split("\n\n")],
                Heading("使用指南","guide")]
-        section=0
         for part in guide.strip().split("\n\n"):
             if part.startswith("## "):
-                lines=part.splitlines();story.append(Heading(lines[0][3:],"guide-"+str(section),1));section+=1
+                lines=part.splitlines(); title=lines[0][3:]
+                if title in ("程序调试", "调试高级配置"): story.append(PageBreak())
+                story.append(Heading(title,GUIDE_HEADINGS[title],1))
                 if len(lines)>1:story.append(p("\n".join(lines[1:])))
             elif part.startswith("@figure "):story.append(Diagram(part.split()[1]))
+            elif part.startswith("@code\n") and part.endswith("\n@endcode"):
+                story.extend(code(part.split("\n",1)[1].rsplit("\n",1)[0]))
+            elif part=="@observe_table":story.extend([table(OBSERVE_TABLE),Spacer(1,5)])
             elif part=="@conventions":
                 notes=re.sub(r"(?ms)^## 开始使用\n.*?(?=^## |\Z)","",ref["notes"]).strip()
                 for chunk in re.split(r"(?m)^## ",notes):
