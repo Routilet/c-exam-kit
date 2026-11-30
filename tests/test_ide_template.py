@@ -107,6 +107,9 @@ def pdf_test(path, report):
     assert len(doc)>3 and "目录" in doc[1].get_text()
     links=doc[1].get_links()
     assert len(links)>30 and all(l["kind"]==fitz.LINK_GOTO and l["page"]>=2 for l in links), links[:2]
+    version=json.loads((ROOT/"package.json").read_text(encoding="utf-8"))["version"]
+    template_url=f"https://github.com/Routilet/c-exam-kit/releases/download/v{version}/c-exam-template-v{version}.zip"
+    assert any(link.get("uri")==template_url for page in doc for link in page.get_links()), "Missing direct template download link"
     total=sum(v["pages"] for v in info.values())
     body="\n".join(p.get_text() for p in list(doc)[2:len(doc)-total])
     assert "\ufffd" not in body and "\x00" not in body, "Missing glyph in handbook body"

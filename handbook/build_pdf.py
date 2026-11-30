@@ -302,7 +302,7 @@ class Diagram(Flowable):
             c.setFont("Code",10);c.setFillColor(INK)
             for i,line in enumerate(["ExamTemplate/","  main.c","  kit/","    exam.h","    assemble.c","    observe.c","  output/","    debug.c","    submit.c"]):
                 c.drawString(12,123-i*12,line)
-            for i,label in [(1,"答题程序"),(2,"预制工具"),(3,"函数资源库"),(4,"源码组装器"),(5,"调试生成器"),(6,"自动创建"),(7,"调试源码"),(8,"提交源码")]:
+            for i,label in [(1,"答题程序"),(2,"预制工具"),(3,"函数资源库"),(4,"源码组装器"),(5,"调试工具"),(6,"自动创建"),(7,"调试源码"),(8,"提交源码")]:
                 c.setFont("CJK",9);c.setFillColor(MUTED);c.drawString(150,123-i*12,label)
             text(WIDTH/2,3,"模板文件夹结构",8,MUTED)
         elif self.kind=="folders":
@@ -456,7 +456,7 @@ def render(args):
     chars="".join([preface,guide,json.dumps(ref,ensure_ascii=False),json.dumps(data,ensure_ascii=False),
                    json.dumps(QUICK,ensure_ascii=False),json.dumps(TABLE_TITLES,ensure_ascii=False),
                    json.dumps(GROUPS,ensure_ascii=False),json.dumps(OBSERVE_TABLE,ensure_ascii=False),json.dumps(DEFAULT_TABLE,ensure_ascii=False),*sources.values(),*demo,
-                   "语言速查函数参考完整源码作者版本目录返回前言与使用指南使用约定进入点击条目跳转搜索全文各页可文本文件内存其他常用操作图模板文件夹组成每题复制一个独立题目程序答题生成提交源码用户全部选择依赖组装过程查阅调用编写测试检查并运行最大公约数最小公倍数返回参数返回值使用条件错误复杂度说明示例类型适用条件注意事项相关函数整数浮点数存储大小与范围为常见实现依平台而定中文空白非零调试局部示意添加观察标记按需进行仅指定元素对应版本下载正文实际运行输出自动生成原始程序局部省略宏定义矩阵嵌套结构体代码示例同法、（）桩–发现问题修改关系像标准库一样使用板子编写与提交自动插入调试语句观察标记速查预制工具调试生成器源码组装器提交源码完整程序省略未使用的字符字符串辅助函数累加函数实现原始程序生成结果·±×−"])
+                   "语言速查函数参考完整源码作者版本目录返回前言与使用指南使用约定进入点击条目跳转搜索全文各页可文本文件内存其他常用操作图模板文件夹组成每题复制一个独立题目程序答题生成提交源码用户全部选择依赖组装过程查阅调用编写测试检查并运行最大公约数最小公倍数返回参数返回值使用条件错误复杂度说明示例类型适用条件注意事项相关函数整数浮点数存储大小与范围为常见实现依平台而定中文空白非零调试局部示意添加观察标记按需进行仅指定元素对应版本下载正文实际运行输出自动生成原始程序局部省略宏定义矩阵嵌套结构体代码示例同法、（）自动添加调试语句调试工具桩–发现问题修改关系像标准库一样使用板子编写与提交自动插入调试语句观察标记速查预制工具调试工具源码组装器提交源码完整程序省略未使用的字符字符串辅助函数累加函数实现原始程序生成结果·±×−"])
     with tempfile.TemporaryDirectory() as temp:
         path=Path(temp)/"CJK.ttf"
         embed_cjk(args.fonts/"NotoSansCJK-Regular.ttc",path,chars,font_number=2)
@@ -498,7 +498,7 @@ def render(args):
             elif part=="@observe_demo":
                 story.append(p("**main.c · 添加观察标记**",True))
                 story.extend(code(demo[2],compact=True))
-                story.append(p("**output/debug.c · 自动插桩（省去未使用的字符与字符串辅助函数）**",True))
+                story.append(p("**output/debug.c · 自动添加调试语句（省去未使用的字符与字符串辅助函数）**",True))
                 story.extend(code(demo[3],compact=True))
                 story.append(p("**stderr · 实际运行输出**",True))
                 story.extend(code(demo[4],terminal=True,compact=True))
@@ -513,6 +513,13 @@ def render(args):
                     if chunk.strip():
                         title,_,body=chunk.partition("\n")
                         story.extend([p("**"+title.strip()+"**"),p(body.strip())])
+            elif "(@template_zip)" in part:
+                label="下载本手册对应版本的模板 ZIP"
+                before,after=part.split("["+label+"](@template_zip)",1)
+                version=escape(ref["version"])
+                url="https://github.com/Routilet/c-exam-kit/releases/download/v"+version+"/c-exam-template-v"+version+".zip"
+                markup=inline(before)+'<link href="'+url+'" color="#245f87"><u>'+escape(label)+'</u></link>'+inline(after)
+                story.append(Paragraph(markup,style("body",10.5,15,spaceAfter=4)))
             else:story.append(p(part))
         story.extend([PageBreak(),Heading("C语言速查","quick")])
         for label,key,keys in QUICK:

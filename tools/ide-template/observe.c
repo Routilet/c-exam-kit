@@ -1,4 +1,4 @@
-/* C99 source observation draft generator. No external tools or dependencies.
+/* C99 source observation helper. No external tools or dependencies.
  * Deliberately restricted to ordinary course-style declarations and statements.
  * The input file is never modified. */
 #include <stdio.h>
@@ -134,7 +134,7 @@ static int depth;
 static void die(const char *s)
 {
     exam_obs_color(1);
-    fprintf(stderr, "[ERROR] Observation generation failed: %s\n", s);
+    fprintf(stderr, "[ERROR] Could not add observation statements: %s\n", s);
     exam_obs_reset();
     remove("output/debug.tmp");
     exit(EXIT_FAILURE);
@@ -846,7 +846,7 @@ int main(int argc, char **argv)
         die("write failed");
     if(rename("output/debug.tmp","output/debug.c")) die("cannot create debug.c");
     free(source);
-    if(!points) { exam_obs_color(0); fputs("[WARN] No observation points generated. Check @obs markers.\n",stderr); exam_obs_reset(); }
-    printf("Generated output/debug.c: %d observation points, %d skipped.\n",points,skipped);
+    if(!points) { exam_obs_color(0); fputs("[WARN] No observation points added. Check @obs markers.\n",stderr); exam_obs_reset(); }
+    printf("Wrote output/debug.c: %d observation points added, %d skipped.\n",points,skipped);
     return EXIT_SUCCESS;
 }
