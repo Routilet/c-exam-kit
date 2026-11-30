@@ -65,6 +65,35 @@ class TemplateTests(unittest.TestCase):
         self.assertNotEqual(r.returncode,0)
         self.assertFalse((self.folder/"submit.c").exists())
 
+    def test_tools_find_question_folder(self):
+        source = '#include "exam.h"\nint main(void){return 0;}\n'
+        (self.folder/"main.c").write_text(source, encoding="utf-8")
+        shutil.copyfile(TEMPLATE/"observe.c",self.folder/"observe.c")
+        compile_c("observe.c",self.folder,"observe.exe")
+        other=self.folder/"IDE working dir"
+        other.mkdir()
+        # A different main.c and stale outputs must not be touched.
+        for name in ("main.c","debug.c","submit.c"):
+            (other/name).write_text("unrelated\n",encoding="utf-8")
+        for tool,output in (("observe","debug.c"),("assemble","submit.c")):
+            run([str(self.folder/(tool+".exe"))],other)
+            self.assertTrue((self.folder/output).exists())
+            self.assertEqual((other/output).read_text(encoding="utf-8"),"unrelated\n")
+        self.assertEqual((self.folder/"debug.c").read_text(encoding="utf-8"),source)
+        compile_c("submit.c",self.folder,"submit.exe")
+
+    def test_tools_find_absolute_source_folder(self):
+        source = '#include "exam.h"\nint main(void){return 0;}\n'
+        (self.folder/"main.c").write_text(source,encoding="utf-8")
+        shutil.copyfile(TEMPLATE/"observe.c",self.folder/"observe.c")
+        other=self.folder/"build"
+        other.mkdir()
+        for tool,output in (("observe","debug.c"),("assemble","submit.c")):
+            compile_c(str(self.folder/(tool+".c")),other,tool+".exe")
+            run([str(other/(tool+".exe"))],other)
+            self.assertTrue((self.folder/output).exists())
+            self.assertFalse((other/output).exists())
+
     def test_version_mismatch(self):
         header=self.folder/"exam.h"
         header.write_text(header.read_text(encoding="utf-8").replace("C Exam Kit","Wrong Kit",1),encoding="utf-8")

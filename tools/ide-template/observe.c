@@ -7,6 +7,99 @@
 #include <ctype.h>
 #include <stdarg.h>
 
+/* Locate the question folder before reading or replacing any output.
+ * Keep this helper identical in assemble.c and observe.c. */
+#ifdef _WIN32
+#include <windows.h>
+#include <direct.h>
+#include <wchar.h>
+#else
+#include <unistd.h>
+#endif
+
+static int question_file_exists(const char *name)
+{
+    FILE *f = fopen(name, "rb");
+    if (!f) return 0;
+    fclose(f);
+    return 1;
+}
+
+static int question_ready(const char *tool)
+{
+    return question_file_exists("main.c") && question_file_exists(tool);
+}
+
+/* Try the directory containing a filename. Restore cwd on failure. */
+static int question_try_path(const char *path, const char *tool)
+{
+    char dir[4096];
+    const char *slash;
+    size_t len;
+#ifdef _WIN32
+    wchar_t previous[32768];
+    const char *back;
+    if (!_wgetcwd(previous, 32768)) return 0;
+#else
+    char previous[4096];
+    if (!getcwd(previous, sizeof previous)) return 0;
+#endif
+    if (!path || !*path) return 0;
+    slash = strrchr(path, '/');
+#ifdef _WIN32
+    back = strrchr(path, '\\');
+    if (back && (!slash || back > slash)) slash = back;
+#endif
+    if (!slash) return 0;
+    len = (size_t)(slash - path) + 1;
+    if (len >= sizeof dir) return 0;
+    memcpy(dir, path, len);
+    dir[len] = 0;
+#ifdef _WIN32
+    if (_chdir(dir)) return 0;
+#else
+    if (chdir(dir)) return 0;
+#endif
+    if (question_ready(tool)) return 1;
+#ifdef _WIN32
+    if (_wchdir(previous)) exit(EXIT_FAILURE);
+#else
+    if (chdir(previous)) exit(EXIT_FAILURE);
+#endif
+    return 0;
+}
+
+static int question_folder(const char *program, const char *compiled,
+                           const char *tool)
+{
+#ifdef _WIN32
+    /* Use the wide native executable path, not a code-page conversion.
+     * This also supports Chinese names and spaces in the folder path. */
+    wchar_t path[32768], previous[32768], *slash;
+    DWORD n = GetModuleFileNameW(NULL, path, 32768);
+    if (n && n < 32768 && _wgetcwd(previous, 32768)) {
+        slash = wcsrchr(path, L'\\');
+        if (slash) {
+            slash[1] = 0;
+            if (!_wchdir(path)) {
+                if (question_ready(tool)) return 1;
+                if (_wchdir(previous)) return 0;
+            }
+        }
+    }
+#endif
+    if (question_try_path(program, tool)) return 1;
+    /* An absolute compile-time source path can help IDEs that place the
+     * executable in a separate build or temporary directory. */
+    if (compiled && (compiled[0] == '/'
+#ifdef _WIN32
+        || (compiled[0] && compiled[1] == ':') || compiled[0] == '\\'
+#endif
+        ) && question_try_path(compiled, tool)) return 1;
+    /* Preserve command-line use when only the binary and input remain. */
+    return question_file_exists("main.c");
+}
+
 #define MAX_SOURCE (2UL * 1024 * 1024)
 #define MAX_TOK 150000
 #define MAX_OBS 256
@@ -693,11 +786,16 @@ static void load(void)
     if(strstr(source,"\\\n") || strstr(source,"exam_obs_") || strstr(source,"EXAM_OBS_"))
         die("continued lines or reserved observation identifiers");
 }
-int main(void)
+int main(int argc, char **argv)
 {
     size_t pos=0;
     int i;
-    FILE *old=fopen("debug.c","rb");
+    FILE *old;
+    if (!question_folder(argc > 0 ? argv[0] : NULL, __FILE__, "observe.c")) {
+        fprintf(stderr, "Cannot find main.c. Save main.c beside observe.c, then compile and run again.\n");
+        return EXIT_FAILURE;
+    }
+    old=fopen("debug.c","rb");
     if(old) { fclose(old); if(remove("debug.c")) die("cannot remove old debug.c"); }
     load(); lex(); scan();
     for(i=0;i<nm;++i) if(!marks[i].used) warn_at(marks[i].line,"unrecognized @obs placement");
