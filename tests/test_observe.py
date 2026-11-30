@@ -184,6 +184,22 @@ int main(void) {
         self.assertIn("inf",err)
         self.assertNotIn("\x1b",err)
 
+    def test_unbraced_loop_shadow(self):
+        err, code, skipped = self.check("""
+int main(void) {
+    int i=10; // @obs
+    for (int i=0; i<3; ++i)
+        i+=1;
+    i++;
+    printf("%d\\n",i);
+    return 0;
+}
+""", "11\n")
+        self.assertIn("i = 10",err)
+        self.assertIn("i = 11",err)
+        self.assertNotIn("i = 1\n",err)
+        self.assertNotIn("i = 3\n",err)
+
     def test_uninitialized_generation(self):
         source = '#include "kit/exam.h"\nint main(void) {\nint x; // @obs\nx+=1;\nint a[10]; // @obs\na[0]=2;\nint *p; // @obs\np=NULL;\nreturn 0;\n}\n'
         (self.path/"main.c").write_text(source,encoding="utf-8")

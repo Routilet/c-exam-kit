@@ -580,7 +580,7 @@ static void entry_points(int first,int after,int brace)
 }
 static int statement(int a,int end,int scope_end,int wrap)
 {
-    int b,c,i,old;
+    int b,c,i,old,loop_shadows=-1,loop_shadow_end=-1;
     if(++depth>MAX_DEPTH) die("statement nesting too deep");
     if(a>=end) { --depth; return a; }
     if(eq(a,"{")) {
@@ -589,9 +589,13 @@ static int statement(int a,int end,int scope_end,int wrap)
         b=tok[a+1].mate; c=b+1; old=nw;
         if(eq(a,"for")) {
             int init=semi(a+2,b);
-            if(eq(c,"{") && init<b) {
+            if(init<b) {
                 Decl ds[MAX_FIELDS]; int count=declarations(a+2,init,ds,MAX_FIELDS),j;
-                for(j=0;j<count;++j) shadow_decl(ds[j],a,tok[c].mate,old);
+                loop_shadows=nw;
+                for(j=0;j<count;++j) shadow_decl(ds[j],a,eq(c,"{")?tok[c].mate:end,old);
+                loop_shadow_end=nw;
+            }
+            if(eq(c,"{") && init<b) {
                 /* The marker immediately precedes the initializer semicolon. */
                 observe_decl(a+2,init,init,tok[c].mate,0,0);
                 for(i=old;i<nw;++i) if(watches[i].enabled && watches[i].decl.initialized)
@@ -607,6 +611,8 @@ static int statement(int a,int end,int scope_end,int wrap)
         }
         if(!wrap && i>a && !eq(a,"switch"))
             observe_changes(a+2,b,old,a,tok[i-1].end,a);
+        if(loop_shadows>=0)
+            for(b=loop_shadows;b<loop_shadow_end;++b) watches[b].end=i;
     } else if(eq(a,"do")) {
         c=statement(a+1,end,scope_end,1);
         if(!eq(c,"while")||!eq(c+1,"(")) die("unsupported do statement");

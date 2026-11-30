@@ -456,7 +456,7 @@ def render(args):
     chars="".join([preface,guide,json.dumps(ref,ensure_ascii=False),json.dumps(data,ensure_ascii=False),
                    json.dumps(QUICK,ensure_ascii=False),json.dumps(TABLE_TITLES,ensure_ascii=False),
                    json.dumps(GROUPS,ensure_ascii=False),json.dumps(OBSERVE_TABLE,ensure_ascii=False),json.dumps(DEFAULT_TABLE,ensure_ascii=False),*sources.values(),*demo,
-                   "语言速查函数参考完整源码作者版本目录返回前言与使用指南使用约定进入点击条目跳转搜索全文各页可文本文件内存其他常用操作图模板文件夹组成每题复制一个独立题目程序答题生成提交源码用户全部选择依赖组装过程查阅调用编写测试检查并运行最大公约数最小公倍数返回参数返回值使用条件错误复杂度说明示例类型适用条件注意事项相关函数整数浮点数存储大小与范围为常见实现依平台而定中文空白非零调试局部示意添加观察标记按需进行仅指定元素对应版本下载正文实际运行输出自动生成原始程序局部省略宏定义矩阵嵌套结构体代码示例同法、（）发现问题修改关系像标准库一样使用板子编写与提交自动插入调试语句观察标记速查预制工具调试生成器源码组装器提交源码完整程序省略未使用的字符字符串辅助函数累加函数实现原始程序生成结果·±×−"])
+                   "语言速查函数参考完整源码作者版本目录返回前言与使用指南使用约定进入点击条目跳转搜索全文各页可文本文件内存其他常用操作图模板文件夹组成每题复制一个独立题目程序答题生成提交源码用户全部选择依赖组装过程查阅调用编写测试检查并运行最大公约数最小公倍数返回参数返回值使用条件错误复杂度说明示例类型适用条件注意事项相关函数整数浮点数存储大小与范围为常见实现依平台而定中文空白非零调试局部示意添加观察标记按需进行仅指定元素对应版本下载正文实际运行输出自动生成原始程序局部省略宏定义矩阵嵌套结构体代码示例同法、（）桩–发现问题修改关系像标准库一样使用板子编写与提交自动插入调试语句观察标记速查预制工具调试生成器源码组装器提交源码完整程序省略未使用的字符字符串辅助函数累加函数实现原始程序生成结果·±×−"])
     with tempfile.TemporaryDirectory() as temp:
         path=Path(temp)/"CJK.ttf"
         embed_cjk(args.fonts/"NotoSansCJK-Regular.ttc",path,chars,font_number=2)

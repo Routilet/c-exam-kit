@@ -110,6 +110,8 @@ def pdf_test(path, report):
     total=sum(v["pages"] for v in info.values())
     body="\n".join(p.get_text() for p in list(doc)[2:len(doc)-total])
     assert "\ufffd" not in body and "\x00" not in body, "Missing glyph in handbook body"
+    toc_text=doc[1].get_text()
+    assert "\ufffd" not in toc_text and "\x00" not in toc_text, "Missing glyph in handbook navigation"
     assert "stderr" in body and "[L3]" in body and "sum = 6" in body
     assert "累加" in body and "swap_ints" in body
     assert len(doc.get_toc())>20
