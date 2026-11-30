@@ -39,7 +39,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y fonts-noto-cjk fonts-dejavu-core
-          python -m pip install 'reportlab>=4.2,<5' 'fonttools>=4.50,<5' 'PyMuPDF>=1.24,<2'
+          python -m pip install 'reportlab>=4.2,<5' 'fonttools>=4.50,<5' 'PyMuPDF>=1.24,<2' 'Pygments>=2.17,<3'
       - name: Generate resources and template
         id: version
         run: |
@@ -71,7 +71,10 @@ jobs:
           from pathlib import Path
           for file in Path("dist/handbook").glob("*.pdf"):
               doc=fitz.open(file)
-              for i in sorted(set(range(min(12,len(doc)))) | {len(doc)-1}):
+              import json
+              layout=json.loads((file.parent/"layout.json").read_text()) if (file.parent/"layout.json").exists() else {}
+              end=len(doc)-sum(v["pages"] for v in layout.values())
+              for i in sorted(set(range(end)) | {len(doc)-1,end}):
                   if i<len(doc):
                       doc[i].get_pixmap(matrix=fitz.Matrix(1.5,1.5)).save(file.parent/f"page-{i+1}.png")
           PY

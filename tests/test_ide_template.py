@@ -110,8 +110,11 @@ def pdf_test(path, report):
     total=sum(v["pages"] for v in info.values())
     body="\n".join(p.get_text() for p in list(doc)[2:len(doc)-total])
     assert "\ufffd" not in body and "\x00" not in body, "Missing glyph in handbook body"
-    assert "stderr" in body and "[L3]" in body and "sum = 10" in body
-    assert "scores=[90, 95, 88]" in body or "scores = [90, 95, 88]" in body
+    assert "stderr" in body and "[L3]" in body and "sum = 6" in body
+    assert "累加" in body and "swap_ints" in body
+    assert len(doc.get_toc())>20
+    colors={span["color"] for page in list(doc)[2:len(doc)-total] for block in page.get_text("dict")["blocks"] if "lines" in block for line in block["lines"] for span in line["spans"] if "DejaVu" in span["font"]}
+    assert len(colors)>=5, "Missing syntax highlighting"
     # Every body page should contain useful text, not just footer and heading.
     for page_no in range(2,len(doc)-total):
         text=doc[page_no].get_text().replace("返回目录","").strip()
